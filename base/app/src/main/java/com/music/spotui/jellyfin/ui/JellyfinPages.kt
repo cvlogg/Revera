@@ -128,13 +128,7 @@ fun JellyfinAlbumScreen(nav: NavController, id: String) {
                 var addingAll by remember { mutableStateOf(false) }
                 var albumMenu by remember { mutableStateOf(false) }
                 if (addingAll) AddToPlaylistSheet(p.tracks) { addingAll = false }
-                if (albumMenu) AlbumMenu(a.name, onDismiss = { albumMenu = false },
-                    onPlaylist = { addingAll = true },
-                    onQueue = {
-                        p.tracks.forEach { JellyfinPlayback.enqueue(it, next = false) }
-                        android.widget.Toast.makeText(app, app.getString(R.string.jellyfin_added_to_queue, a.name), android.widget.Toast.LENGTH_SHORT).show()
-                    },
-                    onArtist = a.artistId.takeIf { it.isNotBlank() }?.let { aid -> { JellyfinRoutes.artist(nav, aid) } })
+                if (albumMenu) AlbumMenu(a, nav) { albumMenu = false }
                 LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = com.music.spotui.ui.components.bottomBarsSpace())) {
                     item(key = "head") {
                         CollectionHeader(
@@ -246,7 +240,9 @@ internal fun AlbumGridPage(nav: NavController, title: String, color: Color, page
                         for (a in albums.drop(r * 2).take(2)) {
                             Box(Modifier.weight(1f)) {
                                 androidx.compose.foundation.layout.BoxWithConstraints {
-                                    CoverCard(albumCover(a), a.name, a.artist, maxWidth - 7.dp) { JellyfinRoutes.album(nav, a.id) }
+                                    var menu by remember { mutableStateOf(false) }
+                                    if (menu) AlbumMenu(a, nav) { menu = false }
+                                    CoverCard(albumCover(a), a.name, a.artist, maxWidth - 7.dp, onLongClick = { menu = true }) { JellyfinRoutes.album(nav, a.id) }
                                 }
                             }
                         }
@@ -269,21 +265,6 @@ internal fun ColorHeader(title: String, color: Color, onPlay: (() -> Unit)? = nu
             Text(title, color = Color.White, fontSize = 34.sp, fontWeight = FontWeight.ExtraBold, lineHeight = 38.sp,
                 letterSpacing = (-0.6).sp, maxLines = 3, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
             if (onPlay != null) PlayCircle(onClick = onPlay)
-        }
-    }
-}
-
-/** An album's ⋮: add it to a playlist or to the queue, its artist. */
-@OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class)
-@Composable
-private fun AlbumMenu(name: String, onDismiss: () -> Unit, onPlaylist: () -> Unit, onQueue: () -> Unit, onArtist: (() -> Unit)?) {
-    com.music.spotui.ui.components.LookSheet(onDismissRequest = onDismiss, containerColor = com.music.spotui.ui.theme.tone(0xFF282828)) {
-        Column(Modifier.navigationBarsPadding().padding(bottom = 12.dp)) {
-            Text(name, color = AppText, fontSize = 17.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.padding(horizontal = 20.dp, vertical = 8.dp))
-            SheetItem(Icons.Filled.AddCircleOutline, stringResource(R.string.jellyfin_add_to_playlist)) { onDismiss(); onPlaylist() }
-            SheetItem(Icons.AutoMirrored.Filled.PlaylistAdd, stringResource(R.string.jellyfin_add_to_queue)) { onDismiss(); onQueue() }
-            if (onArtist != null) SheetItem(androidx.compose.material.icons.Icons.Filled.Person, stringResource(R.string.jellyfin_go_to_artist)) { onDismiss(); onArtist() }
         }
     }
 }

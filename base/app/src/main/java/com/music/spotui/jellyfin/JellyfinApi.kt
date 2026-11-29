@@ -338,10 +338,31 @@ object JellyfinApi {
      * read (kept 10 minutes), not a sample.
      */
     suspend fun genreIdsNamed(name: String): String {
-        val now = System.currentTimeMillis()
-        val all = genreCache?.takeIf { now - it.first < 10 * 60_000L }?.second
-            ?: genres(10_000).also { genreCache = now to it }
+        val all = allGenres()
         return all.filter { g -> genreParts(g.name).any { it.equals(name.trim(), ignoreCase = true) } }.joinToString(",") { it.id }
+    }
+
+    /** The library's whole genre list, kept 10 minutes. */
+    suspend fun allGenres(): List<JellyfinGenre> {
+        val now = System.currentTimeMillis()
+        return genreCache?.takeIf { now - it.first < 10 * 60_000L }?.second ?: genres(10_000).also { genreCache = now to it }
+    }
+
+    /**
+     * Genres matching [query] (case, spaces, dashes and a leading # ignored: "#melodicblackmetal"
+     * finds Melodic Black Metal), each part of a tag of several on its own: (name, its server ids).
+     */
+    suspend fun searchGenres(query: String, limit: Int = 8): List<Pair<String, String>> {
+        fun norm(s: String) = s.lowercase().filter { it.isLetterOrDigit() }
+        val q = norm(query)
+        if (q.isEmpty()) return emptyList()
+        val byName = LinkedHashMap<String, Pair<String, MutableList<String>>>()
+        for (g in allGenres()) for (part in genreParts(g.name)) {
+            if (!norm(part).contains(q)) continue
+            byName.getOrPut(norm(part)) { part to mutableListOf() }.second += g.id
+        }
+        return byName.entries.sortedWith(compareBy({ it.key != q }, { !it.key.startsWith(q) }, { it.key }))
+            .take(limit).map { (_, v) -> v.first to v.second.joinToString(",") }
     }
 
     suspend fun genres(limit: Int = 60): List<JellyfinGenre> = withContext(Dispatchers.IO) {

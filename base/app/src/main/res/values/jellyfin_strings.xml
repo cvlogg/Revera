@@ -164,4 +164,11 @@
     <string name="jellyfin_stop_following">Stop Following</string>
     <string name="jellyfin_pin_artist">Pin artist</string>
     <string name="jellyfin_unpin_artist">Unpin artist</string>
+    <string name="jellyfin_genre">Genre</string>
+    <string name="jellyfin_add_to_library">Add to Your Library</string>
+    <string name="jellyfin_remove_from_library">Remove from Your Library</string>
+    <string name="jellyfin_added_to_library">Added to Your Library</string>
+    <string name="jellyfin_removed_from_library">Removed from Your Library</string>
+    <string name="jellyfin_album_radio">Go to album radio</string>
+    <string name="jellyfin_radio_of">%1$s Radio</string>
 </resources>

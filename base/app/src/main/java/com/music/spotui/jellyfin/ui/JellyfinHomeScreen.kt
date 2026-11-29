@@ -30,6 +30,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -143,7 +144,11 @@ fun JellyfinHomeScreen(nav: NavController) {
                     if (chip == null) item(key = "grid") { QuickGrid(f, nav) }
                     if (showAlbums) f.random.firstOrNull()?.let { pick ->
                         item(key = "pick-title") { SectionTitle(stringResource(R.string.jellyfin_picked_for_you)) }
-                        item(key = "pick") { PickedCard(pick) { JellyfinRoutes.album(nav, pick.id) } }
+                        item(key = "pick") {
+                            var menu by remember { mutableStateOf(false) }
+                            if (menu) AlbumMenu(pick, nav) { menu = false }
+                            PickedCard(pick, onLongClick = { menu = true }) { JellyfinRoutes.album(nav, pick.id) }
+                        }
                     }
                     if (showAlbums && f.recent.isNotEmpty()) {
                         item(key = "jump-title") { SectionTitle(stringResource(R.string.jellyfin_jump_back_in)) { JellyfinRoutes.list(nav, "recent") } }
@@ -214,7 +219,11 @@ private fun QuickGrid(f: HomeFeed, nav: NavController) {
     val albums = (f.recent + f.added).distinctBy { it.id }.take(7)
     val cells: List<@Composable (Modifier) -> Unit> = listOf<@Composable (Modifier) -> Unit>({ m ->
         Tile(m, stringResource(R.string.jellyfin_liked_songs), { LikedArt() }) { JellyfinRoutes.list(nav, "liked") }
-    }) + albums.map { a -> @Composable { m: Modifier -> Tile(m, a.name, { Cover(albumCover(a, 160), 56.dp, RoundedCornerShape(0.dp)) }) { JellyfinRoutes.album(nav, a.id) } } }
+    }) + albums.map { a -> @Composable { m: Modifier ->
+        var menu by remember { mutableStateOf(false) }
+        if (menu) AlbumMenu(a, nav) { menu = false }
+        Tile(m, a.name, { Cover(albumCover(a, 160), 56.dp, RoundedCornerShape(0.dp)) }, onLongClick = { menu = true }) { JellyfinRoutes.album(nav, a.id) }
+    } }
     Column(Modifier.padding(horizontal = 16.dp, vertical = 6.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
         cells.chunked(2).forEach { row ->
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -226,10 +235,10 @@ private fun QuickGrid(f: HomeFeed, nav: NavController) {
 }
 
 @Composable
-private fun Tile(modifier: Modifier, title: String, art: @Composable () -> Unit, onClick: () -> Unit) {
+private fun Tile(modifier: Modifier, title: String, art: @Composable () -> Unit, onLongClick: (() -> Unit)? = null, onClick: () -> Unit) {
     Row(
         verticalAlignment = Alignment.CenterVertically,
-        modifier = modifier.height(56.dp).clip(RoundedCornerShape(4.dp)).background(CardGrey).pressable(0.97f, onClick = onClick),
+        modifier = modifier.height(56.dp).clip(RoundedCornerShape(4.dp)).background(CardGrey).tapOrHold(onClick, onLongClick),
     ) {
         art()
         Text(title, color = AppText, fontSize = 13.sp, fontWeight = FontWeight.Bold, maxLines = 2, overflow = TextOverflow.Ellipsis,
@@ -248,10 +257,10 @@ internal fun LikedArt(size: androidx.compose.ui.unit.Dp = 56.dp) {
 
 /** "Picked for you": a big cover beside a grey panel naming the album. */
 @Composable
-private fun PickedCard(a: JellyfinAlbum, onClick: () -> Unit) {
+private fun PickedCard(a: JellyfinAlbum, onLongClick: () -> Unit, onClick: () -> Unit) {
     Row(
         Modifier.padding(horizontal = 16.dp).fillMaxWidth().height(170.dp).clip(RoundedCornerShape(8.dp)).background(CardGrey)
-            .pressable(0.98f, onClick = onClick),
+            .tapOrHold(onClick, onLongClick, 0.98f),
     ) {
         FillImage(albumCover(a, 500), Modifier.size(170.dp))
         Column(Modifier.fillMaxHeight().weight(1f).padding(14.dp), verticalArrangement = Arrangement.Top) {

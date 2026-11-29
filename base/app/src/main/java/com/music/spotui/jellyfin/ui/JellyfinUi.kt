@@ -386,6 +386,14 @@ internal object MenuIcons {
         moveTo(3f, 13f); lineTo(21f, 13f); moveTo(3f, 19f); lineTo(21f, 19f)
     }
     val album = stroked("album") { circle(12f, 12f, 9.5f); circle(12f, 12f, 2.2f) }
+    /** Waves either side of a dot (radio). */
+    val radio = stroked("radio") {
+        circle(12f, 12f, 1.6f)
+        moveTo(8f, 8f); arcTo(5.7f, 5.7f, 0f, false, false, 8f, 16f)
+        moveTo(16f, 8f); arcTo(5.7f, 5.7f, 0f, false, true, 16f, 16f)
+        moveTo(5f, 5f); arcTo(9.9f, 9.9f, 0f, false, false, 5f, 19f)
+        moveTo(19f, 5f); arcTo(9.9f, 9.9f, 0f, false, true, 19f, 19f)
+    }
     val close = stroked("close") { moveTo(5f, 5f); lineTo(19f, 19f); moveTo(19f, 5f); lineTo(5f, 19f) }
     val follow = stroked("follow") {
         circle(10f, 7.5f, 4f)
@@ -426,8 +434,9 @@ internal object LikedSongs {
 
 /** An album (or playlist) in a row of cards: cover, name, one line under it. */
 @Composable
-internal fun CoverCard(url: String, title: String, subtitle: String, size: Dp = 150.dp, round: Boolean = false, onClick: () -> Unit) {
-    Column(Modifier.width(size).pressable(0.96f, onClick = onClick)) {
+internal fun CoverCard(url: String, title: String, subtitle: String, size: Dp = 150.dp, round: Boolean = false,
+    onLongClick: (() -> Unit)? = null, onClick: () -> Unit) {
+    Column(Modifier.width(size).tapOrHold(onClick, onLongClick, 0.96f)) {
         Cover(url, size, if (round) CircleShape else RoundedCornerShape(4.dp))
         Text(title, color = AppText, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, maxLines = if (subtitle.isBlank()) 2 else 1,
             overflow = TextOverflow.Ellipsis, textAlign = if (round) TextAlign.Center else TextAlign.Start,
@@ -448,7 +457,110 @@ internal fun AlbumShelf(all: List<JellyfinAlbum>, nav: NavController, size: Dp =
     ) {
         items(albums.size, key = { albums[it].id }) { i ->
             val a = albums[i]
-            CoverCard(albumCover(a), a.name, subtitle(a), size) { JellyfinRoutes.album(nav, a.id) }
+            var menu by remember { mutableStateOf(false) }
+            if (menu) AlbumMenu(a, nav) { menu = false }
+            CoverCard(albumCover(a), a.name, subtitle(a), size, onLongClick = { menu = true }) { JellyfinRoutes.album(nav, a.id) }
+        }
+    }
+}
+
+/**
+ * A tap does [onClick]; holding does [onLongClick] (with a haptic tick), as the official app's
+ * rows and cards. Without [onLongClick], the press-and-spring of [pressable].
+ */
+@Composable
+internal fun Modifier.tapOrHold(onClick: () -> Unit, onLongClick: (() -> Unit)?, pressedScale: Float = 0.97f): Modifier {
+    if (onLongClick == null) return this.pressable(pressedScale, onClick = onClick)
+    val haptic = androidx.compose.ui.platform.LocalHapticFeedback.current
+    return this.combinedClickable(
+        interactionSource = remember { androidx.compose.foundation.interaction.MutableInteractionSource() },
+        indication = null,
+        onLongClick = { haptic.performHapticFeedback(androidx.compose.ui.hapticfeedback.HapticFeedbackType.LongPress); onLongClick() },
+        onClick = onClick,
+    )
+}
+
+/** Albums in Your Library (saved: a server favourite) as this session knows them, after the menus' changes. */
+internal object SavedAlbums {
+    private val changed = androidx.compose.runtime.mutableStateMapOf<String, Boolean>()
+    fun isSaved(a: JellyfinAlbum): Boolean = changed[a.id] ?: a.favorite
+    fun set(a: JellyfinAlbum, on: Boolean) { changed[a.id] = on }
+}
+
+/**
+ * An album's menu (held on Home, a shelf, a list, or its page's ⋮), as the official one: the album
+ * over a rule, then Share, Add to / Remove from Your Library, Go to artist, Add to Queue, Go to
+ * album radio (the server's instant mix) and Add to playlist.
+ */
+@OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class)
+@Composable
+internal fun AlbumMenu(a: JellyfinAlbum, nav: NavController, onDismiss: () -> Unit) {
+    val context = androidx.compose.ui.platform.LocalContext.current
+    val scope = rememberCoroutineScope()
+    val app = com.music.spotui.di.Graph.app
+    val saved = SavedAlbums.isSaved(a)
+    var adding by remember { mutableStateOf<List<JellyfinTrack>?>(null) }
+    adding?.let { tracks -> AddToPlaylistSheet(tracks) { adding = null; onDismiss() } }
+    if (adding != null) return
+    fun toast(id: Int, vararg args: Any) = android.widget.Toast.makeText(app, app.getString(id, *args), android.widget.Toast.LENGTH_SHORT).show()
+    com.music.spotui.ui.components.LookSheet(onDismissRequest = onDismiss, containerColor = MenuBackground) {
+        Column(Modifier.navigationBarsPadding().padding(bottom = 8.dp)) {
+            Row(Modifier.padding(start = 16.dp, end = 16.dp, bottom = 16.dp), verticalAlignment = Alignment.CenterVertically) {
+                Cover(albumCover(a, 160), 48.dp, RoundedCornerShape(2.dp))
+                Column(Modifier.padding(start = 13.dp)) {
+                    Text(a.name, color = AppText, fontSize = 16.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    if (a.artist.isNotBlank()) Text(a.artist, color = AppMuted, fontSize = 14.sp, maxLines = 1, overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.padding(top = 3.dp))
+                }
+            }
+            Box(Modifier.fillMaxWidth().height(1.dp).background(Color.White.copy(alpha = 0.12f)))
+            MenuRow(MenuIcons.share, stringResource(R.string.jellyfin_share)) {
+                onDismiss()
+                scope.launch {
+                    runCatching {
+                        com.music.spotui.ui.components.ShareCard.share(context, a.name, a.artist, albumCover(a, 640),
+                            context.getString(R.string.action_share_label))
+                    }
+                }
+            }
+            MenuRow(
+                icon = if (saved) null else MenuIcons.addCircle,
+                art = if (saved) ({ Icon(Icons.Filled.CheckCircle, null, tint = AppAccent, modifier = Modifier.size(25.dp)) }) else null,
+                label = stringResource(if (saved) R.string.jellyfin_remove_from_library else R.string.jellyfin_add_to_library),
+            ) {
+                onDismiss()
+                val on = !saved
+                SavedAlbums.set(a, on)
+                scope.launch {
+                    runCatching { JellyfinApi.setFavorite(a.id, on) }
+                        .onSuccess { PlaylistChanges.changed() }
+                        .onFailure { SavedAlbums.set(a, !on) }
+                }
+                toast(if (on) R.string.jellyfin_added_to_library else R.string.jellyfin_removed_from_library)
+            }
+            if (a.artistId.isNotBlank()) MenuRow(MenuIcons.artist, stringResource(R.string.jellyfin_go_to_artist)) {
+                onDismiss(); JellyfinRoutes.artist(nav, a.artistId)
+            }
+            MenuRow(MenuIcons.addQueue, stringResource(R.string.jellyfin_add_to_queue_menu)) {
+                onDismiss()
+                scope.launch {
+                    runCatching { JellyfinApi.albumTracks(a.id) }.getOrNull()?.let { tracks ->
+                        tracks.forEach { JellyfinPlayback.enqueue(it, next = false) }
+                        toast(R.string.jellyfin_added_to_queue, a.name)
+                    }
+                }
+            }
+            MenuRow(MenuIcons.radio, stringResource(R.string.jellyfin_album_radio)) {
+                onDismiss()
+                scope.launch {
+                    runCatching { JellyfinApi.instantMix(a.id, 100) }.getOrNull()?.takeIf { it.isNotEmpty() }?.let { mix ->
+                        JellyfinPlayback.play(mix, 0, JellyfinPlayback.From.list("radio-" + a.id, app.getString(R.string.jellyfin_radio_of, a.name)))
+                    } ?: toast(R.string.jellyfin_playlist_failed)
+                }
+            }
+            MenuRow(MenuIcons.addCircle, stringResource(R.string.jellyfin_add_to_playlist)) {
+                scope.launch { adding = runCatching { JellyfinApi.albumTracks(a.id) }.getOrDefault(emptyList()) }
+            }
         }
     }
 }

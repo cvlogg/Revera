@@ -359,7 +359,10 @@ fun JellyfinLibraryScreen(nav: NavController) {
                     }
                     items(s.albums.size, key = { "a" + s.albums[it].id }) { i ->
                         val a = s.albums[i]
-                        ListRow(albumCover(a, 160), a.name, listOf(stringResource(R.string.jellyfin_album), a.artist).filter { it.isNotBlank() }.joinToString(" • ")) {
+                        var menu by remember { mutableStateOf(false) }
+                        if (menu) AlbumMenu(a, nav) { menu = false }
+                        ListRow(albumCover(a, 160), a.name, listOf(stringResource(R.string.jellyfin_album), a.artist).filter { it.isNotBlank() }.joinToString(" • "),
+                            onLongClick = { menu = true }) {
                             JellyfinRoutes.album(nav, a.id)
                         }
                     }

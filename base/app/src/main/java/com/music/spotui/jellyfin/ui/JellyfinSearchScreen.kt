@@ -93,7 +93,9 @@ internal fun genreCards(albums: List<JellyfinAlbum>): List<GenreCard> {
  */
 internal fun splitGenre(name: String): List<String> = JellyfinApi.genreParts(name)
 
-private class Results(val artists: List<JellyfinArtist>, val albums: List<JellyfinAlbum>, val tracks: List<JellyfinTrack>)
+private class Results(val artists: List<JellyfinArtist>, val albums: List<JellyfinAlbum>, val tracks: List<JellyfinTrack>,
+    /** Genres matching the search: (name, server ids). */
+    val genres: List<Pair<String, String>> = emptyList())
 
 /**
  * Search: the user's badge and the title, the white field, then browse tiles (what is in the
@@ -124,11 +126,15 @@ fun JellyfinSearchScreen(nav: NavController) {
     val results = if (debounced.isBlank()) null else load(debounced, JellyfinPref.libraryId) {
         coroutineScope {
             val lib = JellyfinPref.libraryId
-            val artists = async { runCatching { JellyfinApi.artists(search = debounced, limit = 10) }.getOrDefault(emptyList()) }
-            val albums = async { JellyfinApi.albums(lib, search = debounced).first.take(20) }
-            val tracks = async { JellyfinApi.searchTracks(lib, debounced, 30) }
+            // "#something" is a genre (as the Discover cards write them): only genres are asked.
+            val tag = debounced.startsWith("#")
+            val genres = async { runCatching { JellyfinApi.searchGenres(debounced) }.getOrDefault(emptyList()) }
+            val artists = async { if (tag) emptyList() else runCatching { JellyfinApi.artists(search = debounced, limit = 10) }.getOrDefault(emptyList()) }
+            val albums = async { if (tag) emptyList() else JellyfinApi.albums(lib, search = debounced).first.take(20) }
+            val tracks = async { if (tag) emptyList() else JellyfinApi.searchTracks(lib, debounced, 30) }
             // Each once: a key met twice in the list ends the app.
-            Results(artists.await().distinctBy { it.id }, albums.await().distinctBy { it.id }, tracks.await().distinctBy { it.id })
+            Results(artists.await().distinctBy { it.id }, albums.await().distinctBy { it.id }, tracks.await().distinctBy { it.id },
+                genres.await().distinctBy { it.first.lowercase() })
         }
     }
 
@@ -157,10 +163,18 @@ fun JellyfinSearchScreen(nav: NavController) {
                 when {
                     r == null && results.failed -> item { Problem() }
                     r == null -> item { Loading() }
-                    r.artists.isEmpty() && r.albums.isEmpty() && r.tracks.isEmpty() -> item {
+                    r.artists.isEmpty() && r.albums.isEmpty() && r.tracks.isEmpty() && r.genres.isEmpty() -> item {
                         Problem(stringResource(R.string.jellyfin_no_results_for, debounced))
                     }
                     else -> {
+                        // A search for a genre ("#melodicblackmetal", "black metal") leads to its page.
+                        if (r.genres.isNotEmpty()) {
+                            item { SectionTitle(stringResource(R.string.jellyfin_genres)) }
+                            items(r.genres.size, key = { "g" + r.genres[it].first.lowercase() }) { i ->
+                                val (name, ids) = r.genres[i]
+                                GenreRow(name) { focusManager.clearFocus(); JellyfinRoutes.genre(nav, ids, name) }
+                            }
+                        }
                         if (r.artists.isNotEmpty()) {
                             item { SectionTitle(stringResource(R.string.jellyfin_artists)) }
                             item { ArtistShelf(r.artists, nav) }
@@ -178,7 +192,10 @@ fun JellyfinSearchScreen(nav: NavController) {
                             item { SectionTitle(stringResource(R.string.jellyfin_albums)) }
                             items(r.albums.size, key = { "a" + r.albums[it].id }) { i ->
                                 val a = r.albums[i]
-                                ListRow(albumCover(a, 160), a.name, listOf(stringResource(R.string.jellyfin_album), a.artist).filter { it.isNotBlank() }.joinToString(" • ")) {
+                                var menu by remember { mutableStateOf(false) }
+                        if (menu) AlbumMenu(a, nav) { menu = false }
+                        ListRow(albumCover(a, 160), a.name, listOf(stringResource(R.string.jellyfin_album), a.artist).filter { it.isNotBlank() }.joinToString(" • "),
+                            onLongClick = { menu = true }) {
                                     JellyfinRoutes.album(nav, a.id)
                                 }
                             }
@@ -305,5 +322,22 @@ private fun SearchField(value: String, onValue: (String) -> Unit, focus: FocusRe
         }
         if (value.isNotEmpty()) Icon(Icons.Filled.Close, stringResource(R.string.jellyfin_clear), tint = Color(0xFF121212),
             modifier = Modifier.size(24.dp).pressable(0.9f, onClick = onClear))
+    }
+}
+
+/** A genre in the search results: its colour with a #, the name, "Genre". */
+@Composable
+private fun GenreRow(name: String, onClick: () -> Unit) {
+    Row(
+        verticalAlignment = Alignment.CenterVertically,
+        modifier = Modifier.fillMaxWidth().pressable(0.98f, onClick = onClick).padding(horizontal = 16.dp, vertical = 7.dp),
+    ) {
+        Box(Modifier.size(64.dp).clip(RoundedCornerShape(4.dp)).background(tileColor(name)), contentAlignment = Alignment.Center) {
+            Text("#", color = Color.White, fontSize = 30.sp, fontWeight = FontWeight.Bold)
+        }
+        Column(Modifier.padding(start = 12.dp).weight(1f)) {
+            Text(name, color = com.music.spotui.ui.theme.AppText, fontSize = 16.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            Text(stringResource(R.string.jellyfin_genre), color = com.music.spotui.ui.theme.AppMuted, fontSize = 13.sp, modifier = Modifier.padding(top = 3.dp))
+        }
     }
 }
