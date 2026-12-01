@@ -350,6 +350,7 @@ private class PlaylistPage(val playlist: JellyfinPlaylist, val tracks: List<Jell
  */
 @Composable
 fun JellyfinPlaylistScreen(nav: NavController, id: String, name: String) {
+    LaunchedEffect(id) { com.music.spotui.jellyfin.LibraryStore.opened("playlist:$id") }
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     var refresh by remember { mutableIntStateOf(0) }
@@ -554,7 +555,7 @@ private fun SortSheet(current: PlaylistSort, onPick: (PlaylistSort) -> Unit, onD
 
 /** "Delete playlist?": Cancel / Delete; deleted, its description and picture on the phone go too. */
 @Composable
-private fun DeletePlaylistDialog(p: JellyfinPlaylist, onDismiss: () -> Unit, onDeleted: () -> Unit) {
+internal fun DeletePlaylistDialog(p: JellyfinPlaylist, onDismiss: () -> Unit, onDeleted: () -> Unit) {
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     AlertDialog(

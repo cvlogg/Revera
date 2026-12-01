@@ -73,6 +73,7 @@ private class ArtistPage(
  */
 @Composable
 fun JellyfinArtistScreen(nav: NavController, id: String) {
+    LaunchedEffect(id) { com.music.spotui.jellyfin.LibraryStore.opened("artist:$id") }
     val page = load(id) {
         coroutineScope {
             val artist = async { JellyfinApi.artist(id) }

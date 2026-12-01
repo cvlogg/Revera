@@ -546,7 +546,7 @@ internal object SavedAlbums {
  */
 @OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class)
 @Composable
-internal fun AlbumMenu(a: JellyfinAlbum, nav: NavController, onDismiss: () -> Unit) {
+internal fun AlbumMenu(a: JellyfinAlbum, nav: NavController, pinKey: String? = null, onDismiss: () -> Unit) {
     val context = androidx.compose.ui.platform.LocalContext.current
     val scope = rememberCoroutineScope()
     val app = com.music.spotui.di.Graph.app
@@ -589,6 +589,13 @@ internal fun AlbumMenu(a: JellyfinAlbum, nav: NavController, onDismiss: () -> Un
                         .onFailure { SavedAlbums.set(a, !on) }
                 }
                 toast(if (on) R.string.jellyfin_added_to_library else R.string.jellyfin_removed_from_library)
+            }
+            // In Your Library: Pin album, as the official library's.
+            if (pinKey != null) {
+                val pinned = com.music.spotui.jellyfin.LibraryPins.isPinned(pinKey)
+                MenuRow(MenuIcons.pin, stringResource(if (pinned) R.string.jellyfin_unpin_album else R.string.jellyfin_pin_album)) {
+                    onDismiss(); com.music.spotui.jellyfin.LibraryPins.set(context, pinKey, !pinned)
+                }
             }
             if (a.artistId.isNotBlank()) MenuRow(MenuIcons.artist, stringResource(R.string.jellyfin_go_to_artist)) {
                 onDismiss(); JellyfinRoutes.artist(nav, a.artistId)

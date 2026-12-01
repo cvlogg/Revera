@@ -113,6 +113,7 @@ internal fun releaseDateText(date: String, year: Int): String? {
 /** An album: its cover, name, artist (to their page), year, like, queue, shuffle, play, and its songs. */
 @Composable
 fun JellyfinAlbumScreen(nav: NavController, id: String) {
+    LaunchedEffect(id) { com.music.spotui.jellyfin.LibraryStore.opened("album:$id") }
     val scope = rememberCoroutineScope()
     val app = com.music.spotui.di.Graph.app
     val page = load(id) {

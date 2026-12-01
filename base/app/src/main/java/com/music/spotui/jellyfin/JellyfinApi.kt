@@ -42,6 +42,8 @@ data class JellyfinAlbum(
     /** How many songs, and how long in all (ms), when the list was asked with them (0 unknown). */
     val songCount: Int = 0,
     val durationMs: Long = 0,
+    /** When it was added to the server, "" unknown. */
+    val created: String = "",
 ) {
     /**
      * Single, EP or album, as the official app sorts a discography: up to 3 songs under 30 minutes a
@@ -85,6 +87,7 @@ data class JellyfinArtist(
     val albumCount: Int = 0,
     val songCount: Int = 0,
     val overview: String = "",
+    val created: String = "",
 )
 
 /** A song's credits and file details (the menu's "View credits"). */
@@ -96,7 +99,9 @@ data class TrackDetails(
 
 data class JellyfinGenre(val id: String, val name: String, val imageItemId: String, val imageTag: String)
 
-data class JellyfinPlaylist(val id: String, val name: String, val imageTag: String, val songCount: Int)
+data class JellyfinPlaylist(val id: String, val name: String, val imageTag: String, val songCount: Int,
+    /** When it was made on the server ("2026-11-20T…"), "" unknown. */
+    val created: String = "")
 
 /** The server said no to the user name and password (or to the saved token): signing in again is needed. */
 class JellyfinAuthException(message: String) : IOException(message)
@@ -214,7 +219,7 @@ object JellyfinApi {
         val q = itemQuery(
             "parentId" to libraryId, "includeItemTypes" to "MusicAlbum",
             "sortBy" to "SortName", "sortOrder" to "Ascending",
-            "startIndex" to start.toString(), "limit" to PAGE.toString(),
+            "startIndex" to start.toString(), "limit" to PAGE.toString(), "fields" to "ChildCount,DateCreated",
         ) + (if (search.isNotBlank()) mapOf("searchTerm" to search.trim()) else emptyMap())
         val r = get("/Items", q)
         items(r).map { it.toAlbum() } to ((r as? JsonObject)?.int("TotalRecordCount") ?: 0)
@@ -236,6 +241,7 @@ object JellyfinApi {
         val q = itemQuery(
             "includeItemTypes" to "MusicAlbum", "sortBy" to "$sort,SortName",
             "sortOrder" to (if (sort == "SortName") "Ascending" else "Descending"), "limit" to limit.toString(),
+            "fields" to "ChildCount,DateCreated",
         ) + lib() +
             (if (played) mapOf("filters" to "IsPlayed") else emptyMap()) +
             (if (favorites) mapOf("filters" to "IsFavorite") else emptyMap()) +
@@ -364,7 +370,7 @@ object JellyfinApi {
     /** Album artists of the library by name (or matching [search]). */
     suspend fun artists(search: String = "", limit: Int = PAGE, start: Int = 0, favorites: Boolean = false, sort: String = "SortName"): List<JellyfinArtist> = withContext(Dispatchers.IO) {
         val q = mapOf("userId" to JellyfinPref.userId, "sortBy" to sort, "sortOrder" to "Ascending",
-            "limit" to limit.toString(), "startIndex" to start.toString(), "fields" to "ChildCount") + lib() +
+            "limit" to limit.toString(), "startIndex" to start.toString(), "fields" to "ChildCount,DateCreated") + lib() +
             (if (search.isNotBlank()) mapOf("searchTerm" to search.trim()) else emptyMap()) +
             (if (favorites) mapOf("isFavorite" to "true") else emptyMap())
         items(get("/Artists/AlbumArtists", q)).map { it.toArtist() }
@@ -440,9 +446,9 @@ object JellyfinApi {
     }
 
     suspend fun playlists(): List<JellyfinPlaylist> = withContext(Dispatchers.IO) {
-        items(get("/Items", itemQuery("includeItemTypes" to "Playlist", "sortBy" to "SortName", "fields" to "ChildCount")))
+        items(get("/Items", itemQuery("includeItemTypes" to "Playlist", "sortBy" to "SortName", "fields" to "ChildCount,DateCreated")))
             .filter { it.str("MediaType").let { m -> m.isBlank() || m.equals("Audio", true) } }
-            .map { JellyfinPlaylist(it.str("Id"), it.str("Name"), it.primaryTag(), it.int("ChildCount") ?: 0) }
+            .map { JellyfinPlaylist(it.str("Id"), it.str("Name"), it.primaryTag(), it.int("ChildCount") ?: 0, it.str("DateCreated")) }
     }
 
     suspend fun playlistTracks(id: String): List<JellyfinTrack> = withContext(Dispatchers.IO) {
@@ -628,10 +634,11 @@ object JellyfinApi {
         releaseDate = str("PremiereDate").take(10),
         songCount = int("ChildCount") ?: int("SongCount") ?: 0,
         durationMs = ((this["RunTimeTicks"] as? JsonPrimitive)?.longOrNull ?: 0L) / 10_000L,
+        created = str("DateCreated"),
     )
 
     private fun JsonObject.toArtist() = JellyfinArtist(
-        id = str("Id"), name = str("Name"), imageTag = primaryTag(),
+        id = str("Id"), name = str("Name"), imageTag = primaryTag(), created = str("DateCreated"),
         backdropTag = ((this["BackdropImageTags"] as? JsonArray)?.firstOrNull() as? JsonPrimitive)?.contentOrNull.orEmpty(),
         favorite = (userData()?.get("IsFavorite") as? JsonPrimitive)?.booleanOrNull == true,
         albumCount = int("AlbumCount") ?: int("ChildCount") ?: 0,
