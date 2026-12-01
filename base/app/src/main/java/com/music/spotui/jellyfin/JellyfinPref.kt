@@ -49,6 +49,15 @@ object JellyfinPref {
     var autoplay by mutableStateOf(true)
         private set
 
+    /** Quality on mobile data: 0 the original file, else the kbps of an MP3 the server makes (320, 160, 96). */
+    var mobileQuality by mutableStateOf(0)
+        private set
+
+    fun setMobileQuality(context: Context, kbps: Int) {
+        mobileQuality = kbps
+        prefs(context).edit().putInt("mobile_quality", kbps).apply()
+    }
+
     fun setAutoplay(context: Context, value: Boolean) {
         autoplay = value
         prefs(context).edit().putBoolean("autoplay", value).apply()
@@ -69,6 +78,7 @@ object JellyfinPref {
         token = p.getString(KEY_TOKEN, "").orEmpty()
         libraryId = p.getString(KEY_LIBRARY_ID, "").orEmpty()
         autoplay = p.getBoolean("autoplay", true)
+        mobileQuality = p.getInt("mobile_quality", 0)
         deviceId = p.getString(KEY_DEVICE_ID, null) ?: java.util.UUID.randomUUID().toString().also {
             p.edit().putString(KEY_DEVICE_ID, it).apply()
         }

@@ -189,6 +189,7 @@ fun SettingsScreen(navController: NavController) {
                 onChecked = { com.music.spotui.data.preferences.AppShufflePref.set(ctx, it) },
             )
             TransitionsLink(onOpen = { sub = SUB_TRANSITIONS })
+            if (com.music.spotui.jellyfin.JellyfinOnly.ON) JellyfinQualityRow()
             // Autoplay, as the official app's: similar songs when the list ends (Jellyfin's instant mix).
             if (com.music.spotui.jellyfin.JellyfinOnly.ON) OptionRow(
                 label = stringResource(R.string.jellyfin_autoplay),
@@ -1298,6 +1299,30 @@ private fun CustomFontRow() {
         }
         if (pref.active) Text(stringResource(R.string.settings_custom_font_remove), color = com.music.spotui.ui.theme.AppAccent, fontSize = 14.sp,
             modifier = Modifier.clickable { pref.clear(ctx) }.padding(start = 12.dp, top = 8.dp, bottom = 8.dp))
+    }
+}
+
+/** Jellyfin: the quality on mobile data (the original file, or an MP3 the server makes); Wi-Fi plays the original. */
+@OptIn(androidx.compose.foundation.layout.ExperimentalLayoutApi::class)
+@Composable
+private fun JellyfinQualityRow() {
+    val ctx = androidx.compose.ui.platform.LocalContext.current
+    val current = com.music.spotui.jellyfin.JellyfinPref.mobileQuality
+    androidx.compose.foundation.layout.Column(Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 10.dp)) {
+        Text(stringResource(R.string.jellyfin_mobile_quality), color = AppText, fontSize = 16.sp)
+        Text(stringResource(R.string.jellyfin_mobile_quality_detail), color = AppMuted, fontSize = 12.sp, modifier = Modifier.padding(top = 2.dp))
+        androidx.compose.foundation.layout.FlowRow(horizontalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(8.dp),
+            verticalArrangement = androidx.compose.foundation.layout.Arrangement.spacedBy(8.dp), modifier = Modifier.padding(top = 10.dp)) {
+            for ((kbps, label) in listOf(0 to R.string.jellyfin_quality_original, 320 to R.string.jellyfin_quality_very_high,
+                160 to R.string.jellyfin_quality_high, 96 to R.string.jellyfin_quality_normal)) {
+                val on = current == kbps
+                Text(stringResource(label), color = if (on) Color.Black else AppText, fontSize = 14.sp,
+                    modifier = Modifier.clip(androidx.compose.foundation.shape.RoundedCornerShape(50))
+                        .background(if (on) com.music.spotui.ui.theme.AppAccent else tone(0xFF2A2A2A))
+                        .clickable { com.music.spotui.jellyfin.JellyfinPref.setMobileQuality(ctx, kbps) }
+                        .padding(horizontal = 14.dp, vertical = 8.dp))
+            }
+        }
     }
 }
 

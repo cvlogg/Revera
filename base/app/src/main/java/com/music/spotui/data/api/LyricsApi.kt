@@ -324,7 +324,12 @@ object LyricsApi {
                 com.music.spotui.extensions.Extensions.lyricsFor(track.trackId, track.title, track.artist, track.album, track.durationMs, track.coverUrl)
             }
         } else null
-        val own = if (wordSync) wordFirst(track) else fromSpotify(track) ?: lineFallbacks(track)
+        // A Jellyfin song: the lyrics the server keeps (embedded in the file or beside it) first when
+        // timed; plain ones only when no other source has timed lines.
+        val server = runCatching { com.music.spotui.jellyfin.JellyfinPlayback.serverLyrics(track.title, track.artist, track.durationMs) }.getOrNull()
+        val own = server?.takeIf { it.synced }
+            ?: (if (wordSync) wordFirst(track) else fromSpotify(track) ?: lineFallbacks(track))?.takeIf { server == null || it.synced }
+            ?: server
         val answer = when {
             ext == null -> null
             own != null && com.music.spotui.extensions.LyricsMerge.level(own) == 3 && com.music.spotui.extensions.LyricsMerge.isSpotifyComplete(own) &&

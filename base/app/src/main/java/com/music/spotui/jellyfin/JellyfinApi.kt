@@ -455,6 +455,46 @@ object JellyfinApi {
         items(get("/Playlists/$id/Items", mapOf("userId" to JellyfinPref.userId))).filter { it.str("Type") == "Audio" }.map { it.toTrack() }
     }
 
+    /** Albums, artists and playlists by id, in the order of [ids] (Home's Recents). */
+    suspend fun itemsByIds(ids: List<String>): List<Any> = withContext(Dispatchers.IO) {
+        if (ids.isEmpty()) return@withContext emptyList()
+        val found = items(get("/Items", mapOf("userId" to JellyfinPref.userId, "ids" to ids.joinToString(","), "fields" to "ChildCount")))
+            .associateBy { it.str("Id") }
+        ids.mapNotNull { id ->
+            val o = found[id] ?: return@mapNotNull null
+            when (o.str("Type")) {
+                "MusicAlbum" -> o.toAlbum()
+                "MusicArtist" -> o.toArtist()
+                "Playlist" -> JellyfinPlaylist(o.str("Id"), o.str("Name"), o.primaryTag(), o.int("ChildCount") ?: 0)
+                else -> null
+            }
+        }
+    }
+
+    /** The artists this user plays most (from their most played songs), for Home's mixes; their favourites without plays. */
+    suspend fun topArtists(limit: Int = 6): List<JellyfinArtist> = withContext(Dispatchers.IO) {
+        val ids = mostPlayedTracks(200).map { it.artistId }.filter { it.isNotBlank() }
+            .groupingBy { it }.eachCount().entries.sortedByDescending { it.value }.map { it.key }.take(limit)
+        val byPlays = itemsByIds(ids).filterIsInstance<JellyfinArtist>()
+        if (byPlays.size >= limit) byPlays
+        else (byPlays + runCatching { artists(favorites = true, limit = 20, sort = "Random") }.getOrDefault(emptyList())
+            + runCatching { artists(limit = 20, sort = "Random") }.getOrDefault(emptyList())).distinctBy { it.id }.take(limit)
+    }
+
+    /** The song's lyrics on the server (timed when the file's are), null when it has none. */
+    suspend fun lyrics(trackId: String): com.music.spotui.data.entity.Lyrics? = withContext(Dispatchers.IO) {
+        val r = try { get("/Audio/$trackId/Lyrics") } catch (e: JellyfinAuthException) { throw e } catch (e: IOException) { return@withContext null }
+        val lines = ((r as? JsonObject)?.get("Lyrics") as? JsonArray)?.mapNotNull { it as? JsonObject }.orEmpty()
+        if (lines.isEmpty()) return@withContext null
+        val synced = lines.any { (it["Start"] as? JsonPrimitive)?.longOrNull != null }
+        com.music.spotui.data.entity.Lyrics(
+            lines = lines.map { l ->
+                com.music.spotui.data.entity.LyricLine(((l["Start"] as? JsonPrimitive)?.longOrNull ?: 0L) / 10_000L, l.str("Text"))
+            },
+            synced = synced, provider = "Jellyfin",
+        ).takeIf { it.lines.any { l -> l.text.isNotBlank() } }
+    }
+
     /** Songs that go with [itemId] (a playlist, an album, a song), the server's "instant mix". */
     suspend fun instantMix(itemId: String, limit: Int = 30): List<JellyfinTrack> = withContext(Dispatchers.IO) {
         items(get("/Items/$itemId/InstantMix", mapOf("userId" to JellyfinPref.userId, "limit" to limit.toString()))).map { it.toTrack() }
@@ -544,8 +584,16 @@ object JellyfinApi {
      * The song's original file, as stored on the server. The token goes in the address (the player
      * sends no headers of its own): it is the session's, revocable on the server.
      */
-    fun streamUrl(trackId: String): String = url(JellyfinPref.server, "/Audio/$trackId/stream",
-        mapOf("static" to "true", "deviceId" to JellyfinPref.deviceId, "ApiKey" to JellyfinPref.token)).toString()
+    fun streamUrl(trackId: String): String {
+        // On mobile data with a lower quality chosen (Settings > Playback): the server converts the
+        // song to an MP3 of that bit rate as it sends it (smaller, not gapless). Else the original file.
+        val kbps = JellyfinPref.mobileQuality
+        if (kbps > 0 && com.music.spotui.data.DataSaver.metered) return url(JellyfinPref.server, "/Audio/$trackId/stream.mp3",
+            mapOf("audioCodec" to "mp3", "audioBitRate" to (kbps * 1000).toString(), "maxStreamingBitrate" to (kbps * 1000).toString(),
+                "deviceId" to JellyfinPref.deviceId, "ApiKey" to JellyfinPref.token)).toString()
+        return url(JellyfinPref.server, "/Audio/$trackId/stream",
+            mapOf("static" to "true", "deviceId" to JellyfinPref.deviceId, "ApiKey" to JellyfinPref.token)).toString()
+    }
 
     /**
      * A song's cover: the album's or its own as the server named it; when it named none, the

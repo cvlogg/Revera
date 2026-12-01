@@ -15,6 +15,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
@@ -69,6 +70,8 @@ private class HomeFeed(
     val favorites: List<JellyfinAlbum>,
     val artists: List<JellyfinArtist>,
     val playlists: List<JellyfinPlaylist>,
+    val mixes: List<JellyfinArtist> = emptyList(),
+    val recents: List<Any> = emptyList(),
 )
 
 private enum class HomeChip { ALBUMS, ARTISTS, PLAYLISTS }
@@ -108,7 +111,15 @@ fun JellyfinHomeScreen(nav: NavController) {
                     .ifEmpty { runCatching { JellyfinApi.artists(limit = 20, sort = "Random") }.getOrDefault(emptyList()) }
             }
             val lists = async { runCatching { JellyfinApi.playlists() }.getOrDefault(emptyList()) }
-            HomeFeed(recent.await(), added.await(), random.await(), most.await(), fav.await(), artists.await(), lists.await())
+            val mixes = async { runCatching { JellyfinApi.topArtists(6) }.getOrDefault(emptyList()) }
+            // Recents: the albums, artists and playlists opened last (kept on the phone).
+            val recents = async {
+                val keys = com.music.spotui.jellyfin.LibraryStore.openedAll().entries.sortedByDescending { it.value }.map { it.key }
+                    .filter { it.startsWith("album:") || it.startsWith("artist:") || it.startsWith("playlist:") }.take(12)
+                runCatching { JellyfinApi.itemsByIds(keys.map { it.substringAfter(':') }) }.getOrDefault(emptyList())
+            }
+            HomeFeed(recent.await(), added.await(), random.await(), most.await(), fav.await(), artists.await(), lists.await(),
+                mixes.await(), recents.await())
         }
     }
 
@@ -149,6 +160,22 @@ fun JellyfinHomeScreen(nav: NavController) {
                             if (menu) AlbumMenu(pick, nav) { menu = false }
                             PickedCard(pick, onLongClick = { menu = true }) { JellyfinRoutes.album(nav, pick.id) }
                         }
+                    }
+                    if (chip == null && f.mixes.isNotEmpty()) {
+                        item(key = "mixes-title") { SectionTitle(stringResource(R.string.jellyfin_top_mixes)) }
+                        item(key = "mixes") {
+                            androidx.compose.foundation.lazy.LazyRow(horizontalArrangement = Arrangement.spacedBy(14.dp),
+                                contentPadding = PaddingValues(horizontal = 16.dp)) {
+                                items(f.mixes.size, key = { "mix" + f.mixes[it].id }) { i ->
+                                    val a = f.mixes[i]
+                                    MixCard(a, i) { JellyfinRoutes.list(nav, "mix:" + a.id) }
+                                }
+                            }
+                        }
+                    }
+                    if (chip == null && f.recents.isNotEmpty()) {
+                        item(key = "recents-title") { SectionTitle(stringResource(R.string.jellyfin_recents)) }
+                        item(key = "recents") { RecentsShelf(f.recents, nav) }
                     }
                     if (showAlbums && f.recent.isNotEmpty()) {
                         item(key = "jump-title") { SectionTitle(stringResource(R.string.jellyfin_jump_back_in)) { JellyfinRoutes.list(nav, "recent") } }
@@ -270,6 +297,46 @@ private fun PickedCard(a: JellyfinAlbum, onLongClick: () -> Unit, onClick: () ->
                 modifier = Modifier.padding(top = 4.dp))
             if (a.artist.isNotBlank()) Text(a.artist, color = AppMuted, fontSize = 13.sp, maxLines = 3, overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.padding(top = 4.dp))
+        }
+    }
+}
+
+/** A mix of an artist, as the official "Daily Mix" cards: their picture with a coloured band and the mix's name. */
+@Composable
+internal fun MixCard(a: JellyfinArtist, index: Int, size: androidx.compose.ui.unit.Dp = 150.dp, onClick: () -> Unit) {
+    val name = stringResource(R.string.jellyfin_mix_of, a.name)
+    Column(Modifier.width(size).pressable(0.96f, onClick = onClick)) {
+        MixArt(a, index, size)
+        Text(name, color = AppText, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, maxLines = 1, overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.padding(top = 8.dp))
+        Text(stringResource(R.string.jellyfin_mix_detail, a.name), color = AppMuted, fontSize = 13.sp, maxLines = 2, overflow = TextOverflow.Ellipsis,
+            modifier = Modifier.padding(top = 2.dp))
+    }
+}
+
+@Composable
+internal fun MixArt(a: JellyfinArtist, index: Int, size: androidx.compose.ui.unit.Dp) {
+    Box(Modifier.size(size).clip(RoundedCornerShape(4.dp))) {
+        FillImage(artistImage(a, 400), Modifier.fillMaxSize())
+        Box(Modifier.fillMaxWidth().height(size * 0.12f).align(Alignment.BottomStart).background(tileColor(index + 3)))
+        Text(stringResource(R.string.jellyfin_mix_of, a.name), color = Color.White, fontSize = (size.value * 0.09f).sp, fontWeight = FontWeight.Bold,
+            maxLines = 2, overflow = TextOverflow.Ellipsis, lineHeight = (size.value * 0.1f).sp,
+            modifier = Modifier.align(Alignment.BottomStart).padding(start = size * 0.07f, end = size * 0.07f, bottom = size * 0.17f))
+    }
+}
+
+/** Recents: what was opened last, each as its kind's card (an artist round). */
+@Composable
+private fun RecentsShelf(items: List<Any>, nav: NavController) {
+    androidx.compose.foundation.lazy.LazyRow(horizontalArrangement = Arrangement.spacedBy(14.dp), contentPadding = PaddingValues(horizontal = 16.dp)) {
+        items(items.size) { i ->
+            when (val x = items[i]) {
+                is JellyfinAlbum -> CoverCard(albumCover(x), x.name, x.artist, 130.dp) { JellyfinRoutes.album(nav, x.id) }
+                is JellyfinArtist -> CoverCard(artistImage(x), x.name, stringResource(R.string.jellyfin_artist), 130.dp, round = true) { JellyfinRoutes.artist(nav, x.id) }
+                is JellyfinPlaylist -> CoverCard(playlistCoverUrl(x), x.name, stringResource(R.string.jellyfin_playlist), 130.dp) {
+                    JellyfinRoutes.playlist(nav, x.id, x.name)
+                }
+            }
         }
     }
 }

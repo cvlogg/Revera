@@ -225,4 +225,14 @@
         <item quantity="one">%d playlist</item>
         <item quantity="other">%d playlists</item>
     </plurals>
+    <string name="jellyfin_mobile_quality">Streaming quality on mobile data</string>
+    <string name="jellyfin_mobile_quality_detail">Original plays your files as they are (gapless). A lower quality has your server convert each song to a smaller MP3 while it plays, which uses less data but is not gapless. Wi-Fi always plays the original.</string>
+    <string name="jellyfin_quality_original">Original</string>
+    <string name="jellyfin_quality_very_high">Very high (320 kbps)</string>
+    <string name="jellyfin_quality_high">High (160 kbps)</string>
+    <string name="jellyfin_quality_normal">Normal (96 kbps)</string>
+    <string name="jellyfin_top_mixes">Your top mixes</string>
+    <string name="jellyfin_mix_of">%1$s Mix</string>
+    <string name="jellyfin_mix_detail">%1$s and similar songs from your library</string>
+    <string name="jellyfin_recents">Recents</string>
 </resources>

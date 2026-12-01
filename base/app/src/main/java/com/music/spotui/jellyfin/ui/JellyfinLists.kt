@@ -75,6 +75,15 @@ fun JellyfinListScreen(nav: NavController, kind: String) {
             TrackListPage(nav, name, page, com.music.spotui.jellyfin.JellyfinPlayback.From.list(kind, name), cover = { Cover(cover, 240.dp) }, coverUrl = cover)
         }
         kind.startsWith("folder:") -> FolderPage(nav, kind.removePrefix("folder:"))
+        kind.startsWith("mix:") -> {
+            // A mix of an artist: the server's instant mix of them, as a page of songs.
+            val artistId = kind.removePrefix("mix:")
+            val artist = load(kind, "artist") { JellyfinApi.artist(artistId) }.value
+            val page = load(kind) { JellyfinApi.instantMix(artistId, 50) }
+            val title = artist?.let { stringResource(R.string.jellyfin_mix_of, it.name) }.orEmpty()
+            TrackListPage(nav, title, page, com.music.spotui.jellyfin.JellyfinPlayback.From.list(kind, title),
+                cover = { artist?.let { MixArt(it, 0, 240.dp) } })
+        }
         kind.startsWith("likedby:") -> {
             val artistId = kind.removePrefix("likedby:")
             val page = load(kind) { JellyfinApi.likedTracksBy(artistId) }

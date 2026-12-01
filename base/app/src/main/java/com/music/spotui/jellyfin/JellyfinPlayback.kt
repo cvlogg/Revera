@@ -97,6 +97,17 @@ object JellyfinPlayback {
         return Uri.fromFile(f).toString()
     }
 
+    /**
+     * The lyrics the server keeps for the Jellyfin song so named (Jellyfin 10.9+: embedded in the
+     * file, or an .lrc beside it); null when it is no Jellyfin song or the server has none.
+     */
+    suspend fun serverLyrics(title: String, artist: String, durationMs: Long): com.music.spotui.data.entity.Lyrics? {
+        if (!JellyfinPref.signedIn) return null
+        val song = known.values.firstOrNull { it.title == title && (durationMs <= 0 || kotlin.math.abs(it.durationMs - durationMs) < 3000) &&
+            (artist.isBlank() || it.artist == artist) } ?: return null
+        return JellyfinApi.lyrics(song.id)
+    }
+
     /** The Jellyfin song [t] is, if it is one. */
     fun of(t: LocalTrack?): JellyfinTrack? = t?.let { known[it.id] }
 
