@@ -45,6 +45,15 @@ object JellyfinPref {
     var libraryId by mutableStateOf("")
         private set
 
+    /** Autoplay: when the list ends, similar songs play on (the server's instant mix). On by default. */
+    var autoplay by mutableStateOf(true)
+        private set
+
+    fun setAutoplay(context: Context, value: Boolean) {
+        autoplay = value
+        prefs(context).edit().putBoolean("autoplay", value).apply()
+    }
+
     /** This install's id for the server's device list: made once, kept across sign-ins. */
     lateinit var deviceId: String
         private set
@@ -59,6 +68,7 @@ object JellyfinPref {
         userName = p.getString(KEY_USER_NAME, "").orEmpty()
         token = p.getString(KEY_TOKEN, "").orEmpty()
         libraryId = p.getString(KEY_LIBRARY_ID, "").orEmpty()
+        autoplay = p.getBoolean("autoplay", true)
         deviceId = p.getString(KEY_DEVICE_ID, null) ?: java.util.UUID.randomUUID().toString().also {
             p.edit().putString(KEY_DEVICE_ID, it).apply()
         }

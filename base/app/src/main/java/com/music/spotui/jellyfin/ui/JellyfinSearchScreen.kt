@@ -167,24 +167,42 @@ fun JellyfinSearchScreen(nav: NavController) {
                         Problem(stringResource(R.string.jellyfin_no_results_for, debounced))
                     }
                     else -> {
+                        // The best match, as the official "Top result" card (not for a #genre search).
+                        if (!debounced.startsWith("#")) topResult(debounced, r.artists, r.albums, r.tracks)?.let { top ->
+                            item(key = "top-title") { SectionTitle(stringResource(R.string.jellyfin_top_result)) }
+                            item(key = "top") {
+                                TopResultCard(top) {
+                                    focusManager.clearFocus()
+                                    when (top) {
+                                        is TopResult.Artist -> { SearchHistory.add(SearchHistory.of(top.a)); JellyfinRoutes.artist(nav, top.a.id) }
+                                        is TopResult.Album -> { SearchHistory.add(SearchHistory.of(top.a)); JellyfinRoutes.album(nav, top.a.id) }
+                                        is TopResult.Song -> {
+                                            SearchHistory.add(SearchHistory.of(top.t))
+                                            JellyfinPlayback.play(listOf(top.t), 0, JellyfinPlayback.From.search(debounced))
+                                        }
+                                    }
+                                }
+                            }
+                        }
                         // A search for a genre ("#melodicblackmetal", "black metal") leads to its page.
                         if (r.genres.isNotEmpty()) {
                             item { SectionTitle(stringResource(R.string.jellyfin_genres)) }
                             items(r.genres.size, key = { "g" + r.genres[it].first.lowercase() }) { i ->
                                 val (name, ids) = r.genres[i]
-                                GenreRow(name) { focusManager.clearFocus(); JellyfinRoutes.genre(nav, ids, name) }
+                                GenreRow(name) { focusManager.clearFocus(); SearchHistory.add(SearchHistory.genre(name, ids)); JellyfinRoutes.genre(nav, ids, name) }
                             }
                         }
                         if (r.artists.isNotEmpty()) {
                             item { SectionTitle(stringResource(R.string.jellyfin_artists)) }
-                            item { ArtistShelf(r.artists, nav) }
+                            item { ArtistShelf(r.artists, nav) { SearchHistory.add(SearchHistory.of(it)) } }
                         }
                         if (r.tracks.isNotEmpty()) {
                             item { SectionTitle(stringResource(R.string.jellyfin_songs)) }
                             items(r.tracks.size, key = { "t" + r.tracks[it].id }) { i ->
                                 val t = r.tracks[i]
                                 TrackRow(t, nav, subtitle = listOf(stringResource(R.string.jellyfin_song), t.artist).filter { it.isNotBlank() }.joinToString(" • ")) {
-                                    focusManager.clearFocus(); JellyfinPlayback.play(r.tracks, i, JellyfinPlayback.From.search(debounced))
+                                    focusManager.clearFocus(); SearchHistory.add(SearchHistory.of(t))
+                                    JellyfinPlayback.play(r.tracks, i, JellyfinPlayback.From.search(debounced))
                                 }
                             }
                         }
@@ -196,13 +214,38 @@ fun JellyfinSearchScreen(nav: NavController) {
                         if (menu) AlbumMenu(a, nav) { menu = false }
                         ListRow(albumCover(a, 160), a.name, listOf(stringResource(R.string.jellyfin_album), a.artist).filter { it.isNotBlank() }.joinToString(" • "),
                             onLongClick = { menu = true }) {
+                                    SearchHistory.add(SearchHistory.of(a))
                                     JellyfinRoutes.album(nav, a.id)
                                 }
                             }
                         }
                     }
                 }
-            } else if (!focused) {
+            } else if (focused) {
+                // Recent searches, as the official app: what was opened from the results, newest first.
+                val recent = SearchHistory.all()
+                if (recent.isNotEmpty()) {
+                    item(key = "recent-title") { SectionTitle(stringResource(R.string.jellyfin_recent_searches)) }
+                    items(recent.size, key = { "rs" + recent[it].kind + recent[it].id }) { i ->
+                        val rs = recent[i]
+                        RecentRow(rs, onRemove = { SearchHistory.remove(rs) }) {
+                            focusManager.clearFocus()
+                            SearchHistory.add(rs)
+                            when (rs.kind) {
+                                "artist" -> JellyfinRoutes.artist(nav, rs.id)
+                                "album" -> JellyfinRoutes.album(nav, rs.id)
+                                "song" -> JellyfinPlayback.play(listOf(SearchHistory.track(rs)), 0, JellyfinPlayback.From.search(rs.name))
+                                else -> JellyfinRoutes.genre(nav, rs.extra, rs.name)
+                            }
+                        }
+                    }
+                    item(key = "recent-clear") {
+                        Box(Modifier.fillMaxWidth().padding(vertical = 16.dp), contentAlignment = Alignment.Center) {
+                            Pill(stringResource(R.string.jellyfin_clear_recent), outlined = true) { SearchHistory.clear() }
+                        }
+                    }
+                }
+            } else {
                 val b = browse.value
                 when {
                     b == null && browse.failed -> item { Problem() }

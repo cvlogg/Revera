@@ -1012,7 +1012,13 @@ private fun contextRoute(np: SongPlayer.NowPlaying): String? {
             "genre" -> id.takeIf { it.isNotBlank() }?.let { "${jf.GENRE}/$it?name=${android.net.Uri.encode(name)}" }
             "collection" -> "${jf.LIST}/liked"
             // An album radio leads back to its album; any other list to its page.
-            "list" -> id.takeIf { it.isNotBlank() }?.let { if (it.startsWith("radio-")) "${jf.ALBUM}/${it.removePrefix("radio-")}" else "${jf.LIST}/$it" }
+            "list" -> id.takeIf { it.isNotBlank() }?.let {
+                when {
+                    it.startsWith("radio-") -> "${jf.ALBUM}/${it.removePrefix("radio-")}"
+                    it.startsWith("artistradio-") -> "${jf.ARTIST}/${it.removePrefix("artistradio-")}"
+                    else -> "${jf.LIST}/$it"
+                }
+            }
             "search" -> Routes.Search.route
             else -> null
         }

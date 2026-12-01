@@ -2331,6 +2331,23 @@ object LocalPlayer {
 
     private var arranging = false
 
+    /** Whether a song follows the one playing (the queue goes on by itself). */
+    fun hasNext(): Boolean = exo?.hasNextMediaItem() == true
+
+    /**
+     * Songs at the end of the list playing (Jellyfin's autoplay: similar songs when the list ends,
+     * as the official app's Autoplay). Not "queued" songs: they follow the list's own.
+     */
+    fun appendToList(more: List<LocalTrack>) {
+        val p = exo ?: return
+        if (!active.value || more.isEmpty()) return
+        p.addMediaItems(more.map(::item))
+        tracks.addAll(more)
+        unshuffled = unshuffled?.plus(more)
+        log("autoplay: ${more.size} similar songs after the list")
+        publish()
+    }
+
     /** A song's cover was found elsewhere (see JellyfinPlayback): the player and notification show it now. */
     fun coverChanged() { android.os.Handler(android.os.Looper.getMainLooper()).post { publish() } }
 

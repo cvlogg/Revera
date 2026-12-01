@@ -275,6 +275,7 @@ internal fun TrackMenu(
     val context = androidx.compose.ui.platform.LocalContext.current
     val app = com.music.spotui.di.Graph.app
     val liked = LikedSongs.isLiked(t)
+    var credits by remember { mutableStateOf(false) }
     com.music.spotui.ui.components.LookSheet(onDismissRequest = onDismiss, containerColor = MenuBackground) {
         Column(Modifier.navigationBarsPadding().padding(bottom = 8.dp)) {
             Row(Modifier.padding(start = 16.dp, end = 16.dp, top = 0.dp, bottom = 16.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -322,6 +323,51 @@ internal fun TrackMenu(
             }
             if (t.albumId.isNotBlank()) MenuRow(MenuIcons.album, stringResource(R.string.jellyfin_go_to_album)) { onDismiss(); JellyfinRoutes.album(nav, t.albumId) }
             if (t.artistId.isNotBlank()) MenuRow(MenuIcons.artist, stringResource(R.string.jellyfin_go_to_artist)) { onDismiss(); JellyfinRoutes.artist(nav, t.artistId) }
+            MenuRow(MenuIcons.credits, stringResource(R.string.jellyfin_view_credits)) { credits = true }
+        }
+    }
+    if (credits) CreditsSheet(t) { credits = false; onDismiss() }
+}
+
+/**
+ * "Credits", as the official sheet: who performed, wrote and produced the song (as its tags name
+ * them), then — what a server knows that the official app does not show — its album, year,
+ * genres and file (format, bit rate, sample rate, size).
+ */
+@OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class)
+@Composable
+internal fun CreditsSheet(t: JellyfinTrack, onDismiss: () -> Unit) {
+    val details = load("credits", t.id) { JellyfinApi.trackDetails(t.id) }
+    com.music.spotui.ui.components.LookSheet(onDismissRequest = onDismiss, containerColor = MenuBackground) {
+        Column(Modifier.navigationBarsPadding().padding(start = 20.dp, end = 20.dp, bottom = 24.dp)) {
+            Text(stringResource(R.string.jellyfin_credits), color = AppText, fontSize = 20.sp, fontWeight = FontWeight.Bold)
+            Text(t.title, color = AppMuted, fontSize = 14.sp, maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 2.dp, bottom = 8.dp))
+            val d = details.value
+            when {
+                d == null && details.failed -> Problem()
+                d == null -> Loading()
+                else -> {
+                    @Composable
+                    fun Block(label: Int, values: List<String>) {
+                        if (values.isEmpty()) return
+                        Text(stringResource(label), color = AppMuted, fontSize = 13.sp, modifier = Modifier.padding(top = 14.dp))
+                        values.forEach { Text(it, color = AppText, fontSize = 16.sp, modifier = Modifier.padding(top = 3.dp)) }
+                    }
+                    Block(R.string.jellyfin_performed_by, d.performers)
+                    Block(R.string.jellyfin_written_by, d.writers)
+                    Block(R.string.jellyfin_produced_by, d.producers)
+                    Block(R.string.jellyfin_album, listOfNotNull(d.album.ifBlank { null }, d.year.takeIf { it > 0 }?.toString()).let { if (it.isEmpty()) it else listOf(it.joinToString(" • ")) })
+                    Block(R.string.jellyfin_genres, d.genres)
+                    val file = listOfNotNull(
+                        d.codec.ifBlank { null },
+                        d.bitDepth.takeIf { it > 0 }?.let { "$it-bit" },
+                        d.sampleRate.takeIf { it > 0 }?.let { "%.1f kHz".format(it / 1000f) },
+                        d.bitrate.takeIf { it > 0 }?.let { "${it / 1000} kbps" },
+                        d.sizeBytes.takeIf { it > 0 }?.let { "%.1f MB".format(it / 1_048_576f) },
+                    )
+                    Block(R.string.jellyfin_source, if (file.isEmpty()) emptyList() else listOf(file.joinToString(" • ")))
+                }
+            }
         }
     }
 }
@@ -393,6 +439,12 @@ internal object MenuIcons {
         moveTo(16f, 8f); arcTo(5.7f, 5.7f, 0f, false, true, 16f, 16f)
         moveTo(5f, 5f); arcTo(9.9f, 9.9f, 0f, false, false, 5f, 19f)
         moveTo(19f, 5f); arcTo(9.9f, 9.9f, 0f, false, true, 19f, 19f)
+    }
+    /** A sheet with lines (credits). */
+    val credits = stroked("credits") {
+        moveTo(6f, 3f); lineTo(18f, 3f); arcTo(2f, 2f, 0f, false, true, 20f, 5f); lineTo(20f, 19f); arcTo(2f, 2f, 0f, false, true, 18f, 21f)
+        lineTo(6f, 21f); arcTo(2f, 2f, 0f, false, true, 4f, 19f); lineTo(4f, 5f); arcTo(2f, 2f, 0f, false, true, 6f, 3f)
+        moveTo(8f, 8f); lineTo(16f, 8f); moveTo(8f, 12f); lineTo(16f, 12f); moveTo(8f, 16f); lineTo(13f, 16f)
     }
     val close = stroked("close") { moveTo(5f, 5f); lineTo(19f, 19f); moveTo(19f, 5f); lineTo(5f, 19f) }
     val follow = stroked("follow") {
@@ -567,7 +619,7 @@ internal fun AlbumMenu(a: JellyfinAlbum, nav: NavController, onDismiss: () -> Un
 
 /** A horizontal shelf of round artist cards. */
 @Composable
-internal fun ArtistShelf(all: List<JellyfinArtist>, nav: NavController) {
+internal fun ArtistShelf(all: List<JellyfinArtist>, nav: NavController, onOpen: ((JellyfinArtist) -> Unit)? = null) {
     val artists = remember(all) { all.distinctBy { it.id } }
     androidx.compose.foundation.lazy.LazyRow(
         horizontalArrangement = Arrangement.spacedBy(14.dp),
@@ -575,7 +627,7 @@ internal fun ArtistShelf(all: List<JellyfinArtist>, nav: NavController) {
     ) {
         items(artists.size, key = { artists[it].id }) { i ->
             val a = artists[i]
-            CoverCard(artistImage(a), a.name, "", 130.dp, round = true) { JellyfinRoutes.artist(nav, a.id) }
+            CoverCard(artistImage(a), a.name, "", 130.dp, round = true) { onOpen?.invoke(a); JellyfinRoutes.artist(nav, a.id) }
         }
     }
 }

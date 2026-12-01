@@ -37,7 +37,22 @@ data class JellyfinAlbum(
     /** The album's genres (id to name), when the list was asked with them. */
     val genres: List<Pair<String, String>> = emptyList(),
     val favorite: Boolean = false,
-)
+    /** Its release date ("1994-05-10"), "" unknown. */
+    val releaseDate: String = "",
+    /** How many songs, and how long in all (ms), when the list was asked with them (0 unknown). */
+    val songCount: Int = 0,
+    val durationMs: Long = 0,
+) {
+    /**
+     * Single, EP or album, as the official app sorts a discography: up to 3 songs under 30 minutes a
+     * single, up to 6 an EP. Unknown counts make an album.
+     */
+    val kind: String get() = when {
+        songCount in 1..3 && durationMs in 1 until 30 * 60_000L -> "single"
+        songCount in 4..6 && durationMs in 1 until 30 * 60_000L -> "ep"
+        else -> "album"
+    }
+}
 
 data class JellyfinTrack(
     val id: String,
@@ -70,6 +85,13 @@ data class JellyfinArtist(
     val albumCount: Int = 0,
     val songCount: Int = 0,
     val overview: String = "",
+)
+
+/** A song's credits and file details (the menu's "View credits"). */
+data class TrackDetails(
+    val performers: List<String>, val writers: List<String>, val producers: List<String>,
+    val album: String, val year: Int, val genres: List<String>,
+    val codec: String, val bitrate: Int, val sampleRate: Int, val bitDepth: Int, val sizeBytes: Long,
 )
 
 data class JellyfinGenre(val id: String, val name: String, val imageItemId: String, val imageTag: String)
@@ -238,7 +260,54 @@ object JellyfinApi {
     }
 
     suspend fun album(id: String): JellyfinAlbum? = withContext(Dispatchers.IO) {
-        items(get("/Items", mapOf("userId" to JellyfinPref.userId, "ids" to id))).firstOrNull()?.toAlbum()
+        items(get("/Items", mapOf("userId" to JellyfinPref.userId, "ids" to id, "fields" to "ChildCount,PremiereDate"))).firstOrNull()?.toAlbum()
+    }
+
+    /** Albums like [albumId] (the server's similar items): "You might also like". */
+    suspend fun similarAlbums(albumId: String, limit: Int = 12): List<JellyfinAlbum> = withContext(Dispatchers.IO) {
+        items(get("/Items/$albumId/Similar", mapOf("userId" to JellyfinPref.userId, "limit" to limit.toString(),
+            "includeItemTypes" to "MusicAlbum"))).filter { it.str("Type") == "MusicAlbum" }.map { it.toAlbum() }
+    }
+
+    /** Artists like [artistId]: "Fans also like". */
+    suspend fun similarArtists(artistId: String, limit: Int = 12): List<JellyfinArtist> = withContext(Dispatchers.IO) {
+        items(get("/Items/$artistId/Similar", mapOf("userId" to JellyfinPref.userId, "limit" to limit.toString(),
+            "includeItemTypes" to "MusicArtist"))).filter { it.str("Type") == "MusicArtist" }.map { it.toArtist() }
+    }
+
+    /** Albums of other artists [artistId] sings or plays on: "Appears on". */
+    suspend fun appearsOn(artistId: String): List<JellyfinAlbum> = withContext(Dispatchers.IO) {
+        items(get("/Items", itemQuery("contributingArtistIds" to artistId, "includeItemTypes" to "MusicAlbum",
+            "sortBy" to "ProductionYear,SortName", "sortOrder" to "Descending", "limit" to "40")))
+            .map { it.toAlbum() }.filter { it.artistId != artistId }
+    }
+
+    /** This user's liked songs by [artistId]. */
+    suspend fun likedTracksBy(artistId: String): List<JellyfinTrack> = withContext(Dispatchers.IO) {
+        items(get("/Items", itemQuery("artistIds" to artistId, "includeItemTypes" to "Audio", "filters" to "IsFavorite",
+            "sortBy" to "SortName", "limit" to "500"))).map { it.toTrack() }
+    }
+
+    /** A song's credits and file: who performed, wrote and produced it, its album, genres, and its format. */
+    suspend fun trackDetails(trackId: String): TrackDetails? = withContext(Dispatchers.IO) {
+        val o = items(get("/Items", mapOf("userId" to JellyfinPref.userId, "ids" to trackId,
+            "fields" to "People,Genres,MediaSources,ProductionYear,PremiereDate,Path"))).firstOrNull() ?: return@withContext null
+        val people = (o["People"] as? JsonArray)?.mapNotNull { it as? JsonObject }.orEmpty()
+        fun role(vararg types: String) = people.filter { p -> types.any { p.str("Type").equals(it, true) } }.map { it.str("Name") }.distinct()
+        val source = (o["MediaSources"] as? JsonArray)?.firstOrNull() as? JsonObject
+        val audio = (source?.get("MediaStreams") as? JsonArray)?.mapNotNull { it as? JsonObject }?.firstOrNull { it.str("Type") == "Audio" }
+        TrackDetails(
+            performers = (o["Artists"] as? JsonArray)?.mapNotNull { (it as? JsonPrimitive)?.contentOrNull }.orEmpty(),
+            writers = role("Composer", "Lyricist", "Writer"),
+            producers = role("Producer", "Engineer", "Mixer", "Arranger", "Conductor"),
+            album = o.str("Album"), year = o.int("ProductionYear") ?: 0,
+            genres = (o["Genres"] as? JsonArray)?.mapNotNull { (it as? JsonPrimitive)?.contentOrNull }.orEmpty(),
+            codec = audio?.str("Codec").orEmpty().uppercase(),
+            bitrate = (audio?.int("BitRate") ?: source?.int("Bitrate") ?: 0),
+            sampleRate = audio?.int("SampleRate") ?: 0,
+            bitDepth = audio?.int("BitDepth") ?: 0,
+            sizeBytes = (source?.get("Size") as? JsonPrimitive)?.longOrNull ?: 0L,
+        )
     }
 
     /** An album's songs, in disc and track order. */
@@ -309,7 +378,7 @@ object JellyfinApi {
     /** The artist's albums, newest first. */
     suspend fun artistAlbums(artistId: String): List<JellyfinAlbum> = withContext(Dispatchers.IO) {
         items(get("/Items", itemQuery("albumArtistIds" to artistId, "includeItemTypes" to "MusicAlbum",
-            "sortBy" to "ProductionYear,PremiereDate,SortName", "sortOrder" to "Descending"))).map { it.toAlbum() }
+            "sortBy" to "ProductionYear,PremiereDate,SortName", "sortOrder" to "Descending", "fields" to "ChildCount"))).map { it.toAlbum() }
     }
 
     /** The artist's songs this user played most, then the rest by name: the artist page's "Popular". */
@@ -556,6 +625,9 @@ object JellyfinApi {
             (g as? JsonObject)?.let { it.str("Id") to it.str("Name") }?.takeIf { it.first.isNotBlank() && it.second.isNotBlank() }
         }.orEmpty(),
         favorite = (userData()?.get("IsFavorite") as? JsonPrimitive)?.booleanOrNull == true,
+        releaseDate = str("PremiereDate").take(10),
+        songCount = int("ChildCount") ?: int("SongCount") ?: 0,
+        durationMs = ((this["RunTimeTicks"] as? JsonPrimitive)?.longOrNull ?: 0L) / 10_000L,
     )
 
     private fun JsonObject.toArtist() = JellyfinArtist(

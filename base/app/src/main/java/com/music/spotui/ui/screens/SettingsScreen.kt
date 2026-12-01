@@ -189,6 +189,13 @@ fun SettingsScreen(navController: NavController) {
                 onChecked = { com.music.spotui.data.preferences.AppShufflePref.set(ctx, it) },
             )
             TransitionsLink(onOpen = { sub = SUB_TRANSITIONS })
+            // Autoplay, as the official app's: similar songs when the list ends (Jellyfin's instant mix).
+            if (com.music.spotui.jellyfin.JellyfinOnly.ON) OptionRow(
+                label = stringResource(R.string.jellyfin_autoplay),
+                detail = stringResource(R.string.jellyfin_autoplay_detail),
+                checked = com.music.spotui.jellyfin.JellyfinPref.autoplay,
+                onChecked = { com.music.spotui.jellyfin.JellyfinPref.setAutoplay(ctx, it) },
+            )
             // The local player's equalizer, speed and silence skipping (never Spotify's own songs).
             Column(
                 Modifier.fillMaxWidth().clickable { navController.navigate(com.music.spotui.ui.navigation.Routes.Equalizer.route) }

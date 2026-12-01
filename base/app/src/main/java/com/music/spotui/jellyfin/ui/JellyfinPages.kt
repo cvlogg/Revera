@@ -100,7 +100,15 @@ private fun ActionIcon(icon: androidx.compose.ui.graphics.vector.ImageVector, la
     }
 }
 
-private class AlbumPage(val album: JellyfinAlbum, val tracks: List<JellyfinTrack>, val artist: JellyfinArtist?)
+private class AlbumPage(val album: JellyfinAlbum, val tracks: List<JellyfinTrack>, val artist: JellyfinArtist?,
+    val more: List<JellyfinAlbum> = emptyList(), val similar: List<JellyfinAlbum> = emptyList())
+
+/** "May 10, 1994" (the phone's language and form), else the year; null when unknown. */
+internal fun releaseDateText(date: String, year: Int): String? {
+    val parsed = runCatching { java.time.LocalDate.parse(date.take(10)) }.getOrNull()
+    if (parsed != null) return parsed.format(java.time.format.DateTimeFormatter.ofLocalizedDate(java.time.format.FormatStyle.LONG))
+    return year.takeIf { it > 0 }?.toString()
+}
 
 /** An album: its cover, name, artist (to their page), year, like, queue, shuffle, play, and its songs. */
 @Composable
@@ -113,7 +121,11 @@ fun JellyfinAlbumScreen(nav: NavController, id: String) {
             val tracks = async { JellyfinApi.albumTracks(id) }
             val a = album.await() ?: throw java.io.IOException("No album")
             val artist = a.artistId.takeIf { it.isNotBlank() }?.let { runCatching { JellyfinApi.artist(it) }.getOrNull() }
-            AlbumPage(a, tracks.await(), artist)
+            val more = a.artistId.takeIf { it.isNotBlank() }?.let { aid ->
+                async { runCatching { JellyfinApi.artistAlbums(aid) }.getOrDefault(emptyList()).filter { it.id != id }.take(12) }
+            }
+            val similar = async { runCatching { JellyfinApi.similarAlbums(id) }.getOrDefault(emptyList()) }
+            AlbumPage(a, tracks.await(), artist, more?.await().orEmpty(), similar.await())
         }
     }
     Box(Modifier.fillMaxSize().background(AppBackground)) {
@@ -157,14 +169,37 @@ fun JellyfinAlbumScreen(nav: NavController, id: String) {
                             onShuffle = { if (p.tracks.isNotEmpty()) JellyfinPlayback.play(p.tracks, p.tracks.indices.random(), JellyfinPlayback.From.album(a), shuffle = true) },
                         )
                     }
-                    items(p.tracks.size, key = { p.tracks[it].id }) { i ->
-                        TrackRow(p.tracks[i], nav, showCover = false) { JellyfinPlayback.play(p.tracks, i, JellyfinPlayback.From.album(a)) }
+                    // Disc headers when the songs span several discs ("Disc 1", "Disc 2"), as the official page.
+                    val discs = p.tracks.map { (it.trackNo / 1000).coerceAtLeast(1) }.distinct()
+                    p.tracks.forEachIndexed { i, t ->
+                        val disc = (t.trackNo / 1000).coerceAtLeast(1)
+                        if (discs.size > 1 && (i == 0 || (p.tracks[i - 1].trackNo / 1000).coerceAtLeast(1) != disc)) item(key = "disc$disc") {
+                            Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(start = 16.dp, top = 16.dp, bottom = 6.dp)) {
+                                Icon(MenuIcons.album, null, tint = AppMuted, modifier = Modifier.size(20.dp))
+                                Text(stringResource(R.string.jellyfin_disc, disc), color = AppMuted, fontSize = 14.sp, fontWeight = FontWeight.Bold,
+                                    modifier = Modifier.padding(start = 10.dp))
+                            }
+                        }
+                        item(key = t.id + "#" + i) {
+                            TrackRow(t, nav, showCover = false) { JellyfinPlayback.play(p.tracks, i, JellyfinPlayback.From.album(a)) }
+                        }
                     }
                     if (p.tracks.isNotEmpty()) item(key = "foot") {
                         val minutes = p.tracks.sumOf { it.durationMs } / 60_000
-                        Text(listOf(LocalContext.current.resources.getQuantityString(R.plurals.jellyfin_songs_plural, p.tracks.size, p.tracks.size),
-                            stringResource(R.string.jellyfin_minutes, minutes)).joinToString(" • "),
-                            color = AppMuted, fontSize = 13.sp, modifier = Modifier.padding(16.dp))
+                        Column(Modifier.padding(16.dp)) {
+                            releaseDateText(a.releaseDate, a.year)?.let { Text(it, color = AppText, fontSize = 14.sp) }
+                            Text(listOf(LocalContext.current.resources.getQuantityString(R.plurals.jellyfin_songs_plural, p.tracks.size, p.tracks.size),
+                                if (minutes >= 60) stringResource(R.string.jellyfin_hours_minutes, minutes / 60, minutes % 60) else stringResource(R.string.jellyfin_minutes, minutes))
+                                .joinToString(" • "), color = AppMuted, fontSize = 13.sp, modifier = Modifier.padding(top = 4.dp))
+                        }
+                    }
+                    if (p.more.isNotEmpty()) {
+                        item(key = "more-title") { SectionTitle(stringResource(R.string.jellyfin_more_by, a.artist)) { JellyfinRoutes.artist(nav, a.artistId) } }
+                        item(key = "more") { AlbumShelf(p.more, nav) { al -> al.year.takeIf { it > 0 }?.toString().orEmpty() } }
+                    }
+                    if (p.similar.isNotEmpty()) {
+                        item(key = "similar-title") { SectionTitle(stringResource(R.string.jellyfin_you_might_like)) }
+                        item(key = "similar") { AlbumShelf(p.similar, nav) }
                     }
                 }
             }

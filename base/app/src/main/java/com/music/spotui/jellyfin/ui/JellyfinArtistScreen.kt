@@ -20,6 +20,7 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.MoreVert
+import androidx.compose.material.icons.filled.Favorite
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
@@ -60,7 +61,10 @@ import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.launch
 
-private class ArtistPage(val artist: JellyfinArtist, val top: List<JellyfinTrack>, val albums: List<JellyfinAlbum>)
+private class ArtistPage(
+    val artist: JellyfinArtist, val top: List<JellyfinTrack>, val albums: List<JellyfinAlbum>,
+    val liked: Int = 0, val appearsOn: List<JellyfinAlbum> = emptyList(), val similar: List<JellyfinArtist> = emptyList(),
+)
 
 /**
  * An artist: their picture across the top with the name over it, a line of counts, the latest
@@ -74,7 +78,11 @@ fun JellyfinArtistScreen(nav: NavController, id: String) {
             val artist = async { JellyfinApi.artist(id) }
             val top = async { JellyfinApi.artistTopTracks(id, 10) }
             val albums = async { JellyfinApi.artistAlbums(id) }
-            ArtistPage(artist.await() ?: throw java.io.IOException("No artist"), top.await(), albums.await())
+            val liked = async { runCatching { JellyfinApi.likedTracksBy(id).size }.getOrDefault(0) }
+            val appears = async { runCatching { JellyfinApi.appearsOn(id) }.getOrDefault(emptyList()) }
+            val similar = async { runCatching { JellyfinApi.similarArtists(id) }.getOrDefault(emptyList()) }
+            ArtistPage(artist.await() ?: throw java.io.IOException("No artist"), top.await(), albums.await(),
+                liked.await(), appears.await(), similar.await())
         }
     }
     Box(Modifier.fillMaxSize().background(AppBackground)) {
@@ -129,7 +137,13 @@ private fun ArtistContent(p: ArtistPage, nav: NavController) {
                 Text(a.name, color = Color.White, fontSize = if (a.name.length > 22) 32.sp else 39.5.sp, fontWeight = FontWeight.Bold,
                     lineHeight = if (a.name.length > 22) 36.sp else 44.sp, letterSpacing = (-0.8).sp, maxLines = 2, overflow = TextOverflow.Ellipsis,
                     modifier = Modifier.align(Alignment.BottomStart).padding(start = 16.dp, end = 16.dp, bottom = 18.dp))
-                ArtistMenu(Modifier.align(Alignment.TopEnd), onPicture = { changing = true }) {
+                ArtistMenu(Modifier.align(Alignment.TopEnd), onPicture = { changing = true }, onRadio = {
+                    scope.launch {
+                        runCatching { JellyfinApi.instantMix(a.id, 100) }.getOrNull()?.takeIf { it.isNotEmpty() }?.let { mix ->
+                            JellyfinPlayback.play(mix, 0, JellyfinPlayback.From.list("artistradio-" + a.id, context.getString(R.string.jellyfin_radio_of, a.name)))
+                        }
+                    }
+                }) {
                     scope.launch { runCatching { everything().forEach { JellyfinPlayback.enqueue(it, next = false) } } }
                 }
             }
@@ -173,6 +187,26 @@ private fun ArtistContent(p: ArtistPage, nav: NavController) {
             }
         }
         if (tab == 0) {
+            // "Liked Songs: You've liked n songs by this artist", as the official artist page.
+            if (p.liked > 0) item(key = "liked") {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier.fillMaxWidth().pressable(0.98f) { JellyfinRoutes.list(nav, "likedby:" + a.id) }
+                        .padding(horizontal = 16.dp, vertical = 10.dp),
+                ) {
+                    Box {
+                        Cover(artistImage(a, 160), 56.dp, CircleShape)
+                        Box(Modifier.align(Alignment.BottomEnd).size(22.dp).clip(CircleShape).background(AppAccent), contentAlignment = Alignment.Center) {
+                            Icon(androidx.compose.material.icons.Icons.Filled.Favorite, null, tint = Color.White, modifier = Modifier.size(13.dp))
+                        }
+                    }
+                    Column(Modifier.padding(start = 14.dp)) {
+                        Text(stringResource(R.string.jellyfin_liked_songs), color = AppText, fontSize = 16.sp, fontWeight = FontWeight.Bold)
+                        Text(context.resources.getQuantityString(R.plurals.jellyfin_liked_by_artist, p.liked, p.liked, a.name),
+                            color = AppMuted, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    }
+                }
+            }
             if (p.top.isNotEmpty()) {
                 item(key = "popular") { SectionTitle(stringResource(R.string.jellyfin_popular)) }
                 val shown = if (more) p.top else p.top.take(5)
@@ -192,12 +226,29 @@ private fun ArtistContent(p: ArtistPage, nav: NavController) {
                     }
                 }
             }
-            if (p.albums.isNotEmpty()) {
-                item(key = "disco-title") { SectionTitle(stringResource(R.string.jellyfin_discography)) }
-                item(key = "disco") {
-                    AlbumShelf(p.albums, nav) { al -> listOf(al.year.takeIf { it > 0 }?.toString().orEmpty(), context.getString(R.string.jellyfin_album))
-                        .filter { it.isNotBlank() }.joinToString(" • ") }
-                }
+            // The discography as the official page: albums, then singles and EPs, then where they appear.
+            val full = p.albums.filter { it.kind == "album" }
+            val short = p.albums.filter { it.kind != "album" }
+            fun label(al: JellyfinAlbum) = listOf(al.year.takeIf { it > 0 }?.toString().orEmpty(), context.getString(when (al.kind) {
+                "single" -> R.string.jellyfin_single
+                "ep" -> R.string.jellyfin_ep
+                else -> R.string.jellyfin_album
+            })).filter { it.isNotBlank() }.joinToString(" • ")
+            if (full.isNotEmpty()) {
+                item(key = "disco-title") { SectionTitle(stringResource(R.string.jellyfin_albums)) }
+                item(key = "disco") { AlbumShelf(full, nav) { label(it) } }
+            }
+            if (short.isNotEmpty()) {
+                item(key = "singles-title") { SectionTitle(stringResource(R.string.jellyfin_singles_eps)) }
+                item(key = "singles") { AlbumShelf(short, nav) { label(it) } }
+            }
+            if (p.appearsOn.isNotEmpty()) {
+                item(key = "appears-title") { SectionTitle(stringResource(R.string.jellyfin_appears_on)) }
+                item(key = "appears") { AlbumShelf(p.appearsOn, nav) }
+            }
+            if (p.similar.isNotEmpty()) {
+                item(key = "fans-title") { SectionTitle(stringResource(R.string.jellyfin_fans_also_like)) }
+                item(key = "fans") { ArtistShelf(p.similar, nav) }
             }
         } else item(key = "about") {
             Column(Modifier.padding(16.dp)) {
@@ -213,13 +264,14 @@ private fun ArtistContent(p: ArtistPage, nav: NavController) {
 
 /** The ⋮ over the picture's top right: add all their songs to the queue. */
 @Composable
-private fun ArtistMenu(modifier: Modifier, onPicture: () -> Unit, onQueue: () -> Unit) {
+private fun ArtistMenu(modifier: Modifier, onPicture: () -> Unit, onRadio: () -> Unit, onQueue: () -> Unit) {
     var open by remember { mutableStateOf(false) }
     Box(modifier.statusBarsPadding().padding(12.dp)) {
         Box(Modifier.size(40.dp).clip(CircleShape).background(Color.Black.copy(alpha = 0.35f)).pressable { open = true }, contentAlignment = Alignment.Center) {
             Icon(Icons.Filled.MoreVert, stringResource(R.string.jellyfin_more), tint = Color.White)
         }
         DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
+            DropdownMenuItem(text = { Text(stringResource(R.string.jellyfin_artist_radio)) }, onClick = { open = false; onRadio() })
             DropdownMenuItem(text = { Text(stringResource(R.string.jellyfin_add_all_to_queue)) }, onClick = { open = false; onQueue() })
             DropdownMenuItem(text = { Text(stringResource(R.string.jellyfin_change_artist_picture)) }, onClick = { open = false; onPicture() })
         }

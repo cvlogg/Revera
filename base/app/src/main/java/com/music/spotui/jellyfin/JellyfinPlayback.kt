@@ -165,6 +165,27 @@ object JellyfinPlayback {
 
         private fun send(block: () -> Unit) { io.launch { runCatching(block) } }
 
+        /** The song autoplay was asked for (once a song). */
+        private var autoplayFor: String? = null
+
+        /**
+         * The last song of the list, 20 s from its end, repeat off: similar songs (the server's
+         * instant mix of it) join the end of the list, those already in it left out.
+         */
+        private fun autoplay(now: JellyfinTrack, pos: Long) {
+            if (!JellyfinPref.autoplay || autoplayFor == now.id || LocalPlayer.hasNext()) return
+            if (com.music.spotui.di.SongPlayer.repeatMode.value != com.music.spotui.di.LocalRepeat.OFF) return
+            if (now.durationMs <= 0 || now.durationMs - pos > 20_000) return
+            autoplayFor = now.id
+            io.launch {
+                val have = LocalPlayer.upcoming().mapNotNull { of(it.second)?.id }.toSet() + now.id
+                val mix = runCatching { JellyfinApi.instantMix(now.id, 60) }.getOrDefault(emptyList())
+                    .filter { it.id !in have }.distinctBy { it.id }.take(40)
+                if (mix.isEmpty()) return@launch
+                main.post { if (current()?.id == now.id && !LocalPlayer.hasNext()) LocalPlayer.appendToList(mix.map(::localTrack)) }
+            }
+        }
+
         fun start() {
             if (running) return
             running = true
@@ -181,6 +202,7 @@ object JellyfinPlayback {
                     item = now?.id; counted = false; lastProgress = System.currentTimeMillis()
                     now?.let { t -> send { JellyfinApi.reportStart(t.id, pos) } }
                 } else if (now != null) {
+                    autoplay(now, pos)
                     if (!counted && now.durationMs > 0 && pos >= now.durationMs / 2) {
                         counted = true
                         send { JellyfinApi.markPlayed(now.id) }

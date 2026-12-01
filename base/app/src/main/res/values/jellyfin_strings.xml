@@ -171,4 +171,29 @@
     <string name="jellyfin_removed_from_library">Removed from Your Library</string>
     <string name="jellyfin_album_radio">Go to album radio</string>
     <string name="jellyfin_radio_of">%1$s Radio</string>
+    <string name="jellyfin_autoplay">Autoplay</string>
+    <string name="jellyfin_autoplay_detail">Enjoy nonstop listening. When your music ends, similar songs from your Jellyfin library play.</string>
+    <string name="jellyfin_top_result">Top result</string>
+    <string name="jellyfin_recent_searches">Recent searches</string>
+    <string name="jellyfin_clear_recent">Clear recent searches</string>
+    <string name="jellyfin_remove">Remove</string>
+    <string name="jellyfin_disc">Disc %1$d</string>
+    <string name="jellyfin_more_by">More by %1$s</string>
+    <string name="jellyfin_you_might_like">You might also like</string>
+    <string name="jellyfin_artist_radio">Go to artist radio</string>
+    <plurals name="jellyfin_liked_by_artist">
+        <item quantity="one">You\'ve liked %1$d song by %2$s</item>
+        <item quantity="other">You\'ve liked %1$d songs by %2$s</item>
+    </plurals>
+    <string name="jellyfin_single">Single</string>
+    <string name="jellyfin_ep">EP</string>
+    <string name="jellyfin_singles_eps">Singles and EPs</string>
+    <string name="jellyfin_appears_on">Appears on</string>
+    <string name="jellyfin_fans_also_like">Fans also like</string>
+    <string name="jellyfin_view_credits">View credits</string>
+    <string name="jellyfin_credits">Credits</string>
+    <string name="jellyfin_performed_by">Performed by</string>
+    <string name="jellyfin_written_by">Written by</string>
+    <string name="jellyfin_produced_by">Produced by</string>
+    <string name="jellyfin_source">Source</string>
 </resources>

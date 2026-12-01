@@ -74,6 +74,12 @@ fun JellyfinListScreen(nav: NavController, kind: String) {
             val name = stringResource(R.string.jellyfin_songs)
             TrackListPage(nav, name, page, com.music.spotui.jellyfin.JellyfinPlayback.From.list(kind, name), cover = { Cover(cover, 240.dp) }, coverUrl = cover)
         }
+        kind.startsWith("likedby:") -> {
+            val artistId = kind.removePrefix("likedby:")
+            val page = load(kind) { JellyfinApi.likedTracksBy(artistId) }
+            val name = stringResource(R.string.jellyfin_liked_songs)
+            TrackListPage(nav, name, page, com.music.spotui.jellyfin.JellyfinPlayback.From.liked(name), cover = { LikedArt(240.dp) })
+        }
         kind == "artists" -> ArtistListPage(nav)
         kind == "playlists" -> PlaylistListPage(nav)
         kind == "genres" -> GenreListPage(nav)
