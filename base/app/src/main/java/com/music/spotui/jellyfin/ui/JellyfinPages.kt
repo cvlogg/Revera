@@ -118,15 +118,27 @@ fun JellyfinAlbumScreen(nav: NavController, id: String) {
     val app = com.music.spotui.di.Graph.app
     val page = load(id) {
         coroutineScope {
-            val album = async { JellyfinApi.album(id) }
-            val tracks = async { JellyfinApi.albumTracks(id) }
-            val a = album.await() ?: throw java.io.IOException("No album")
+            val album = async { runCatching { JellyfinApi.album(id) } }
+            val tracks = async { runCatching { JellyfinApi.albumTracks(id) } }
+            val found = album.await().getOrNull()
+            // Offline: a downloaded album from what was kept of it.
+            if (found == null && com.music.spotui.jellyfin.JellyfinDownloads.isCollection("album:$id")) {
+                val kept = com.music.spotui.jellyfin.JellyfinDownloads.tracksOf("album:$id")
+                val first = kept.firstOrNull()
+                return@coroutineScope AlbumPage(JellyfinAlbum(id, first?.album.orEmpty(), first?.artist.orEmpty(), 0, first?.imageTag.orEmpty(),
+                    artistId = first?.artistId.orEmpty()), kept, null)
+            }
+            val a = found ?: throw (album.await().exceptionOrNull() ?: java.io.IOException("No album"))
+            val albumTracks = tracks.await().getOrThrow()
             val artist = a.artistId.takeIf { it.isNotBlank() }?.let { runCatching { JellyfinApi.artist(it) }.getOrNull() }
             val more = a.artistId.takeIf { it.isNotBlank() }?.let { aid ->
                 async { runCatching { JellyfinApi.artistAlbums(aid) }.getOrDefault(emptyList()).filter { it.id != id }.take(12) }
             }
             val similar = async { runCatching { JellyfinApi.similarAlbums(id) }.getOrDefault(emptyList()) }
-            AlbumPage(a, tracks.await(), artist, more?.await().orEmpty(), similar.await())
+            // A downloaded album stays in step with the server's.
+            if (com.music.spotui.jellyfin.JellyfinDownloads.isCollection("album:$id"))
+                com.music.spotui.jellyfin.JellyfinDownloads.download("album:$id", a.name, a.artist, albumTracks)
+            AlbumPage(a, albumTracks, artist, more?.await().orEmpty(), similar.await())
         }
     }
     Box(Modifier.fillMaxSize().background(AppBackground)) {
@@ -164,6 +176,7 @@ fun JellyfinAlbumScreen(nav: NavController, id: String) {
                                     scope.launch { runCatching { JellyfinApi.setFavorite(a.id, on) }.onFailure { liked = !on } }
                                 }
                                 ActionIcon(Icons.Filled.AddCircleOutline, stringResource(R.string.jellyfin_add_to_playlist)) { addingAll = true }
+                                DownloadButton("album:${a.id}", a.name, a.artist, p.tracks)
                                 ActionIcon(Icons.Filled.MoreVert, stringResource(R.string.jellyfin_more)) { albumMenu = true }
                             },
                             onPlay = { JellyfinPlayback.play(p.tracks, 0, JellyfinPlayback.From.album(a)) },
@@ -211,7 +224,9 @@ fun JellyfinAlbumScreen(nav: NavController, id: String) {
 
 /** A page of songs under a header: Liked Songs, a playlist, the most played. */
 @Composable
-internal fun TrackListPage(nav: NavController, title: String, page: Loaded<List<JellyfinTrack>>, from: JellyfinPlayback.From, cover: @Composable () -> Unit, coverUrl: String = "") {
+internal fun TrackListPage(nav: NavController, title: String, page: Loaded<List<JellyfinTrack>>, from: JellyfinPlayback.From, cover: @Composable () -> Unit, coverUrl: String = "",
+    /** The collection's download key ("liked"): its download button. */
+    downloadKey: String? = null) {
     Box(Modifier.fillMaxSize().background(AppBackground)) {
         val tracks = page.value
         LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = com.music.spotui.ui.components.bottomBarsSpace())) {
@@ -224,7 +239,7 @@ internal fun TrackListPage(nav: NavController, title: String, page: Loaded<List<
                                 color = AppMuted, fontSize = 13.sp, modifier = Modifier.padding(top = 6.dp))
                         }
                     },
-                    actions = {},
+                    actions = { if (downloadKey != null) DownloadButton(downloadKey, title, "", tracks) },
                     onPlay = { tracks?.let { JellyfinPlayback.play(it, 0, from) } },
                     onShuffle = { tracks?.takeIf { it.isNotEmpty() }?.let { JellyfinPlayback.play(it, it.indices.random(), from, shuffle = true) } },
                 )

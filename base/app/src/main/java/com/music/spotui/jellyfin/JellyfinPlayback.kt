@@ -119,9 +119,10 @@ object JellyfinPlayback {
         known[id] = t
         return LocalTrack(
             id = id,
-            uri = Uri.parse(JellyfinApi.streamUrl(t.id)),
+            uri = JellyfinDownloads.fileUri(t.id) ?: Uri.parse(JellyfinApi.streamUrl(t.id)),
             title = t.title, artist = t.artist, album = t.album, durationMs = t.durationMs,
-            artUri = JellyfinApi.trackImageUrl(t, 800).takeIf { it.isNotBlank() }?.let(Uri::parse)
+            artUri = (if (JellyfinDownloads.isDownloaded(t.id)) JellyfinDownloads.playerCover(t) else null)
+                ?: JellyfinApi.trackImageUrl(t, 800).takeIf { it.isNotBlank() }?.let(Uri::parse)
                 ?: Uri.parse("android.resource://${com.music.spotui.di.Graph.app.packageName}/drawable/local_files_cover"),
             folder = "jellyfin/" + t.albumId,
             trackNo = t.trackNo,

@@ -92,9 +92,26 @@ import kotlinx.coroutines.async
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.launch
 
-private enum class LibChip { PLAYLISTS, ALBUMS, ARTISTS }
+private enum class LibChip { PLAYLISTS, ALBUMS, ARTISTS, DOWNLOADED }
 
-private class Shelf(val playlists: List<JellyfinPlaylist>, val artists: List<JellyfinArtist>, val albums: List<JellyfinAlbum>)
+private class Shelf(val playlists: List<JellyfinPlaylist>, val artists: List<JellyfinArtist>, val albums: List<JellyfinAlbum>,
+    /** Read from the downloads (the Downloaded chip, or no connection). */
+    val downloaded: Boolean = false)
+
+/** The downloaded playlists and albums, as kept on the phone (readable offline). */
+private fun downloadedShelf(): Shelf {
+    val c = com.music.spotui.jellyfin.JellyfinDownloads.collections()
+    val dl = com.music.spotui.jellyfin.JellyfinDownloads
+    return Shelf(
+        c.filter { it.key.startsWith("playlist:") }.map { JellyfinPlaylist(it.key.removePrefix("playlist:"), it.name, "", it.trackIds.size) },
+        emptyList(),
+        c.filter { it.key.startsWith("album:") }.map { col ->
+            val first = dl.track(col.coverTrackId)
+            JellyfinAlbum(col.key.removePrefix("album:"), col.name, col.subtitle, 0, first?.imageTag.orEmpty(), artistId = first?.artistId.orEmpty())
+        },
+        downloaded = true,
+    )
+}
 
 /** One row (or card) of Your Library: a playlist, album, artist or folder. */
 private class Entry(
@@ -137,13 +154,14 @@ fun JellyfinLibraryScreen(nav: NavController) {
     if (creating) CreateSheet(onDismiss = { creating = false }, onPlaylist = { newPlaylist = true }, onFolder = { newFolder = true })
     if (sorting) LibrarySortSheet(onDismiss = { sorting = false })
 
-    val shelf = load(chip, refresh, lib, PlaylistChanges.version) {
+    val shelf = load(chip, refresh, lib, PlaylistChanges.version, if (chip == LibChip.DOWNLOADED) com.music.spotui.jellyfin.JellyfinDownloads.version else 0) {
         coroutineScope {
             when (chip) {
+                LibChip.DOWNLOADED -> downloadedShelf()
                 LibChip.PLAYLISTS -> Shelf(JellyfinApi.playlists(), emptyList(), emptyList())
                 LibChip.ARTISTS -> Shelf(emptyList(), JellyfinApi.artists(limit = 1000), emptyList())
                 LibChip.ALBUMS -> Shelf(emptyList(), emptyList(), JellyfinApi.albums(lib).first)
-                null -> {
+                null -> try { coroutineScope {
                     val pl = async { runCatching { JellyfinApi.playlists() }.getOrDefault(emptyList()) }
                     val ar = async { runCatching { JellyfinApi.artists(favorites = true, limit = 500) }.getOrDefault(emptyList()) }
                     val al = async { JellyfinApi.albumsBy("SortName", 500, favorites = true) }
@@ -151,6 +169,10 @@ fun JellyfinLibraryScreen(nav: NavController) {
                     val artists = ar.await()
                     if (liked.isEmpty() && artists.isEmpty()) Shelf(pl.await(), emptyList(), JellyfinApi.albums(lib).first)
                     else Shelf(pl.await(), artists, liked)
+                } } catch (e: java.io.IOException) {
+                    // No connection: what is downloaded.
+                    if (com.music.spotui.jellyfin.JellyfinDownloads.collections().isEmpty()) throw e
+                    downloadedShelf()
                 }
             }
         }
@@ -186,7 +208,7 @@ fun JellyfinLibraryScreen(nav: NavController) {
                 Row(Modifier.horizontalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 8.dp),
                     horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     for ((c, label) in listOf(LibChip.PLAYLISTS to R.string.jellyfin_playlists, LibChip.ALBUMS to R.string.jellyfin_albums,
-                        LibChip.ARTISTS to R.string.jellyfin_artists)) {
+                        LibChip.ARTISTS to R.string.jellyfin_artists, LibChip.DOWNLOADED to R.string.jellyfin_downloaded)) {
                         Chip(stringResource(label), chip == c) { chip = if (chip == c) null else c }
                     }
                 }
@@ -210,10 +232,10 @@ fun JellyfinLibraryScreen(nav: NavController) {
                 else -> {
                     val inFolders = folders.flatMap { it.playlistIds }.toSet()
                     val all = buildList {
-                        if (chip == null || chip == LibChip.PLAYLISTS) {
-                            folders.forEach { f -> add(Entry("folder:" + f.id, f.name, context.resources.getQuantityString(
+                        if (chip == null || chip == LibChip.PLAYLISTS || s.downloaded) {
+                            if (!s.downloaded) folders.forEach { f -> add(Entry("folder:" + f.id, f.name, context.resources.getQuantityString(
                                 R.plurals.jellyfin_playlists_count, f.playlistIds.size, f.playlistIds.size), "", f.created, folder = f)) }
-                            s.playlists.filter { chip == LibChip.PLAYLISTS || it.id !in inFolders }.forEach { p ->
+                            s.playlists.filter { chip == LibChip.PLAYLISTS || s.downloaded || it.id !in inFolders }.forEach { p ->
                                 add(Entry("playlist:" + p.id, p.name, listOf(playlistLabel, owner).filter { it.isNotBlank() }.joinToString(" • "),
                                     owner, epoch(p.created), playlist = p))
                             }
@@ -231,7 +253,7 @@ fun JellyfinLibraryScreen(nav: NavController) {
                     // Pinned first, newest pin first, as the official library.
                     val pinned = sorted.filter { it.key in pins }.sortedBy { pins.indexOf(it.key) }
                     val rest = sorted.filterNot { it.key in pins }
-                    val showLiked = (chip == null || chip == LibChip.PLAYLISTS) &&
+                    val showLiked = (if (s.downloaded) com.music.spotui.jellyfin.JellyfinDownloads.isCollection("liked") else (chip == null || chip == LibChip.PLAYLISTS)) &&
                         (find.isBlank() || context.getString(R.string.jellyfin_liked_songs).contains(find.trim(), true))
                     if (grid) item(key = "grid") {
                         LibraryGrid(showLiked, pinned, rest, pins.toSet(), nav)
@@ -281,10 +303,17 @@ private fun EntryArt(e: Entry, size: Dp) {
         e.folder != null -> Box(Modifier.size(size).clip(RoundedCornerShape(4.dp)).background(Color(0xFF282828)), contentAlignment = Alignment.Center) {
             Icon(Icons.Outlined.Folder, null, tint = AppMuted, modifier = Modifier.size(size * 0.45f))
         }
-        e.playlist != null -> playlistCoverUrl(e.playlist, 300).let { if (it.isBlank()) EmptyPlaylistArt(size) else Cover(it, size) }
+        e.playlist != null -> (com.music.spotui.jellyfin.ArtistPictures.of(e.playlist.id) ?: downloadedArt("playlist:" + e.playlist.id) ?: playlistCoverUrl(e.playlist, 300)).let { if (it.isBlank()) EmptyPlaylistArt(size) else Cover(it, size) }
         e.artist != null -> Cover(artistImage(e.artist, 300), size, CircleShape)
-        e.album != null -> Cover(albumCover(e.album, 300), size)
+        e.album != null -> Cover(downloadedArt("album:" + e.album.id) ?: albumCover(e.album, 300), size)
     }
+}
+
+/** The kept cover of a downloaded collection (shows offline), null when not downloaded. */
+private fun downloadedArt(key: String): String? {
+    val dl = com.music.spotui.jellyfin.JellyfinDownloads
+    val c = dl.collections().firstOrNull { it.key == key } ?: return null
+    return dl.track(c.coverTrackId)?.let { dl.coverUri(it) }?.toString()
 }
 
 private fun open(e: Entry, nav: NavController) {

@@ -190,6 +190,7 @@ fun SettingsScreen(navController: NavController) {
             )
             TransitionsLink(onOpen = { sub = SUB_TRANSITIONS })
             if (com.music.spotui.jellyfin.JellyfinOnly.ON) JellyfinQualityRow()
+            if (com.music.spotui.jellyfin.JellyfinOnly.ON) JellyfinDownloadRows()
             // Autoplay, as the official app's: similar songs when the list ends (Jellyfin's instant mix).
             if (com.music.spotui.jellyfin.JellyfinOnly.ON) OptionRow(
                 label = stringResource(R.string.jellyfin_autoplay),
@@ -1323,6 +1324,34 @@ private fun JellyfinQualityRow() {
                         .padding(horizontal = 14.dp, vertical = 8.dp))
             }
         }
+    }
+}
+
+/** Jellyfin downloads: over mobile data or not, the space they take, and removing them all. */
+@Composable
+private fun JellyfinDownloadRows() {
+    val ctx = androidx.compose.ui.platform.LocalContext.current
+    val dl = com.music.spotui.jellyfin.JellyfinDownloads
+    OptionRow(
+        label = stringResource(R.string.jellyfin_download_mobile),
+        detail = stringResource(R.string.jellyfin_download_mobile_detail),
+        checked = com.music.spotui.jellyfin.JellyfinPref.downloadOnMobile,
+        onChecked = { com.music.spotui.jellyfin.JellyfinPref.setDownloadOnMobile(ctx, it); dl.resume() },
+    )
+    val v = dl.version
+    val used = remember(v) { android.text.format.Formatter.formatShortFileSize(ctx, dl.bytesUsed()) }
+    var confirm by remember { mutableStateOf(false) }
+    if (confirm) androidx.compose.material3.AlertDialog(
+        onDismissRequest = { confirm = false },
+        title = { Text(stringResource(R.string.jellyfin_remove_all_downloads_q)) },
+        text = { Text(stringResource(R.string.jellyfin_remove_download_detail)) },
+        confirmButton = { androidx.compose.material3.TextButton(onClick = { confirm = false; dl.removeAll() }) {
+            Text(stringResource(R.string.jellyfin_remove), color = com.music.spotui.ui.theme.AppAccent) } },
+        dismissButton = { androidx.compose.material3.TextButton(onClick = { confirm = false }) { Text(stringResource(R.string.jellyfin_cancel)) } },
+    )
+    androidx.compose.foundation.layout.Column(Modifier.fillMaxWidth().clickable { confirm = true }.padding(horizontal = 20.dp, vertical = 10.dp)) {
+        Text(stringResource(R.string.jellyfin_remove_all_downloads), color = AppText, fontSize = 16.sp)
+        Text(stringResource(R.string.jellyfin_downloads_used, used), color = AppMuted, fontSize = 12.sp)
     }
 }
 

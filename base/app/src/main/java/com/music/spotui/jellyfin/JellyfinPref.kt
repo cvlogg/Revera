@@ -58,6 +58,15 @@ object JellyfinPref {
         prefs(context).edit().putInt("mobile_quality", kbps).apply()
     }
 
+    /** Downloads go on over mobile data too (off: they wait for Wi-Fi). */
+    var downloadOnMobile by mutableStateOf(false)
+        private set
+
+    fun setDownloadOnMobile(context: Context, value: Boolean) {
+        downloadOnMobile = value
+        prefs(context).edit().putBoolean("download_mobile", value).apply()
+    }
+
     fun setAutoplay(context: Context, value: Boolean) {
         autoplay = value
         prefs(context).edit().putBoolean("autoplay", value).apply()
@@ -79,6 +88,7 @@ object JellyfinPref {
         libraryId = p.getString(KEY_LIBRARY_ID, "").orEmpty()
         autoplay = p.getBoolean("autoplay", true)
         mobileQuality = p.getInt("mobile_quality", 0)
+        downloadOnMobile = p.getBoolean("download_mobile", false)
         deviceId = p.getString(KEY_DEVICE_ID, null) ?: java.util.UUID.randomUUID().toString().also {
             p.edit().putString(KEY_DEVICE_ID, it).apply()
         }

@@ -357,9 +357,16 @@ fun JellyfinPlaylistScreen(nav: NavController, id: String, name: String) {
     LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { refresh++ }
     val page = load(id, refresh, PlaylistChanges.version) {
         coroutineScope {
-            val p = async { JellyfinApi.playlist(id) }
-            val t = async { JellyfinApi.playlistTracks(id) }
-            PlaylistPage(p.await() ?: JellyfinPlaylist(id, name, "", 0), t.await())
+            val dl = com.music.spotui.jellyfin.JellyfinDownloads
+            val p = async { runCatching { JellyfinApi.playlist(id) }.getOrNull() }
+            val t = async { runCatching { JellyfinApi.playlistTracks(id) } }
+            val tracks = t.await().getOrElse { e ->
+                // Offline: the downloaded playlist as kept.
+                if (dl.isCollection("playlist:$id")) dl.tracksOf("playlist:$id") else throw e
+            }
+            val pl = p.await() ?: JellyfinPlaylist(id, dl.collections().firstOrNull { it.key == "playlist:$id" }?.name ?: name, "", tracks.size)
+            if (t.await().isSuccess && dl.isCollection("playlist:$id")) dl.download("playlist:$id", pl.name, "", tracks)
+            PlaylistPage(pl, tracks)
         }
     }
     var find by rememberSaveable { mutableStateOf("") }
@@ -409,6 +416,7 @@ fun JellyfinPlaylistScreen(nav: NavController, id: String, name: String) {
                                 .joinToString(" • "), color = AppMuted, fontSize = 13.sp, modifier = Modifier.padding(top = 6.dp))
                             Row(Modifier.fillMaxWidth().padding(vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
                                 IconAction(Icons.Filled.AddCircleOutline, stringResource(R.string.jellyfin_add_to_this_playlist)) { JellyfinRoutes.addSongs(nav, id) }
+                                DownloadButton("playlist:$id", pl.name, "", p.tracks)
                                 IconAction(Icons.Filled.MoreVert, stringResource(R.string.jellyfin_more)) { menu = true }
                                 Spacer(Modifier.weight(1f))
                                 ShuffleButton { if (p.tracks.isNotEmpty()) JellyfinPlayback.play(p.tracks, p.tracks.indices.random(), from, shuffle = true) }

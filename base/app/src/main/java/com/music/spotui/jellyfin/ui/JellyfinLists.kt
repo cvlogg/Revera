@@ -65,8 +65,14 @@ fun JellyfinListScreen(nav: NavController, kind: String) {
     when {
         kind == "liked" -> {
             val name = stringResource(R.string.jellyfin_liked_songs)
-            TrackListPage(nav, name, load(kind) { JellyfinApi.favoriteTracks() }, com.music.spotui.jellyfin.JellyfinPlayback.From.liked(name),
-                cover = { LikedArt(240.dp) })
+            val dl = com.music.spotui.jellyfin.JellyfinDownloads
+            TrackListPage(nav, name, load(kind) {
+                // Offline: the downloaded Liked Songs; online, a download kept in step.
+                val liked = runCatching { JellyfinApi.favoriteTracks() }
+                    .getOrElse { e -> if (dl.isCollection("liked")) return@load dl.tracksOf("liked") else throw e }
+                if (dl.isCollection("liked")) dl.download("liked", name, "", liked)
+                liked
+            }, com.music.spotui.jellyfin.JellyfinPlayback.From.liked(name), cover = { LikedArt(240.dp) }, downloadKey = "liked")
         }
         kind == "songs" -> {
             val page = load(kind) { JellyfinApi.randomTracks(lib) }

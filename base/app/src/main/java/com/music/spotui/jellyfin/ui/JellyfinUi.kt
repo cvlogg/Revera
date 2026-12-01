@@ -18,6 +18,8 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.ArrowCircleDown
+import androidx.compose.material.icons.outlined.ArrowCircleDown
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.PlaylistAdd
 import androidx.compose.material.icons.automirrored.filled.QueueMusic
@@ -132,7 +134,8 @@ internal fun tileColor(name: String) = tileColor(name.hashCode())
 internal val CardGrey = Color(0xFF2A2A2A)
 
 internal fun albumCover(a: JellyfinAlbum, size: Int = 300) = JellyfinApi.imageUrl(a.id, a.imageTag, size)
-internal fun trackCover(t: JellyfinTrack, size: Int = 160) = JellyfinApi.trackImageUrl(t, size)
+internal fun trackCover(t: JellyfinTrack, size: Int = 160) =
+    com.music.spotui.jellyfin.JellyfinDownloads.coverUri(t)?.toString() ?: JellyfinApi.trackImageUrl(t, size)
 /** The artist's picture: the one chosen on this phone (Change artist picture), else the server's. */
 internal fun artistImage(a: JellyfinArtist, size: Int = 300) =
     com.music.spotui.jellyfin.ArtistPictures.of(a.id) ?: JellyfinApi.imageUrl(a.id, a.imageTag, size)
@@ -251,8 +254,10 @@ internal fun TrackRow(
         if (showCover) Cover(trackCover(t), 50.dp)
         Column(Modifier.padding(start = 12.dp).weight(1f)) {
             Text(t.title, color = if (current) AppAccent else AppText, fontSize = 16.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            if (subtitle.isNotBlank()) Text(subtitle, color = AppMuted, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis,
-                modifier = Modifier.padding(top = 2.dp))
+            if (subtitle.isNotBlank()) Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(top = 2.dp)) {
+                if (com.music.spotui.jellyfin.JellyfinDownloads.isDownloaded(t.id)) { DownloadedMark(t.id); Spacer(Modifier.width(5.dp)) }
+                Text(subtitle, color = AppMuted, fontSize = 13.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
         }
         Box(Modifier.size(44.dp).pressable(0.9f) { menu = true }, contentAlignment = Alignment.Center) {
             Icon(Icons.Filled.MoreVert, stringResource(R.string.jellyfin_more), tint = AppMuted)
@@ -589,6 +594,23 @@ internal fun AlbumMenu(a: JellyfinAlbum, nav: NavController, pinKey: String? = n
                         .onFailure { SavedAlbums.set(a, !on) }
                 }
                 toast(if (on) R.string.jellyfin_added_to_library else R.string.jellyfin_removed_from_library)
+            }
+            // Download / Remove download, as the official menu.
+            val downloadKey = "album:" + a.id
+            val downloaded = com.music.spotui.jellyfin.JellyfinDownloads.isCollection(downloadKey)
+            MenuRow(
+                icon = if (downloaded) null else Icons.Outlined.ArrowCircleDown,
+                art = if (downloaded) ({ Icon(Icons.Filled.ArrowCircleDown, null, tint = AppAccent, modifier = Modifier.size(25.dp)) }) else null,
+                label = stringResource(if (downloaded) R.string.jellyfin_remove_download else R.string.jellyfin_download),
+            ) {
+                onDismiss()
+                if (downloaded) com.music.spotui.jellyfin.JellyfinDownloads.remove(downloadKey)
+                else scope.launch {
+                    runCatching { JellyfinApi.albumTracks(a.id) }.getOrNull()?.takeIf { it.isNotEmpty() }?.let { tracks ->
+                        com.music.spotui.jellyfin.JellyfinDownloads.download(downloadKey, a.name, a.artist, tracks)
+                        toast(R.string.jellyfin_downloading, a.name)
+                    }
+                }
             }
             // In Your Library: Pin album, as the official library's.
             if (pinKey != null) {

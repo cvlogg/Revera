@@ -584,6 +584,10 @@ object JellyfinApi {
      * The song's original file, as stored on the server. The token goes in the address (the player
      * sends no headers of its own): it is the session's, revocable on the server.
      */
+    /** The song's original file as stored on the server, for a download. */
+    fun originalUrl(trackId: String): String = url(JellyfinPref.server, "/Items/$trackId/Download",
+        mapOf("ApiKey" to JellyfinPref.token)).toString()
+
     fun streamUrl(trackId: String): String {
         // On mobile data with a lower quality chosen (Settings > Playback): the server converts the
         // song to an MP3 of that bit rate as it sends it (smaller, not gapless). Else the original file.
