@@ -90,6 +90,8 @@ object AutoBrowser {
      * unsubscribes (issue #41, cold start).
      */
     suspend fun children(context: Context, parentId: String): List<MediaItem> {
+        // Jellyfin-only: the car browses the Jellyfin library (see JellyfinAuto).
+        if (com.music.spotui.jellyfin.JellyfinOnly.ON) return com.music.spotui.jellyfin.JellyfinAuto.children(context, parentId)
         when {
             parentId == ROOT -> return listOfNotNull(
                 tab(context, "home", R.string.aa_home, "aa_ic_home", STYLE_GRID),
@@ -274,6 +276,7 @@ object AutoBrowser {
     // ── Search ──
 
     suspend fun search(query: String): List<MediaItem> {
+        if (com.music.spotui.jellyfin.JellyfinOnly.ON) return com.music.spotui.jellyfin.JellyfinAuto.search(query)
         if (!awaitPlayer()) throw AudioNotReady("search")
         // The last answer: the music comes first, the podcasts and episodes in a second one.
         val r = lastResult { Graph.api.searchEverything(query) } ?: return emptyList()
@@ -306,6 +309,7 @@ object AutoBrowser {
 
     /** Voice search ("play X on Myspoti"): the best matching track. */
     suspend fun playFromSearch(query: String): Boolean {
+        if (com.music.spotui.jellyfin.JellyfinOnly.ON) return com.music.spotui.jellyfin.JellyfinAuto.playFromSearch(query)
         // A cold start asks before the page is up: waiting gives the answer, returning at
         // once would tell the driver nothing matched.
         if (!awaitPlayer()) {
@@ -325,6 +329,7 @@ object AutoBrowser {
     // ── Playing ──
 
     fun play(mediaId: String) {
+        if (com.music.spotui.jellyfin.JellyfinAuto.play(mediaId)) return
         val parts = mediaId.split("|", limit = 3)
         if (parts.size < 3) return
         when (parts[0]) {
