@@ -71,24 +71,25 @@ internal fun coverTint(url: String): Color {
 /** A list page's top: the cover on its colour, the name, the lines under it, then the actions row. */
 @Composable
 internal fun CollectionHeader(
+    fold: CollapseState, uri: String,
     cover: @Composable () -> Unit, tint: Color, title: String, lines: @Composable () -> Unit,
     actions: @Composable () -> Unit, onPlay: () -> Unit, onShuffle: () -> Unit,
 ) {
     Column(
-        Modifier.fillMaxWidth().background(Brush.verticalGradient(listOf(tint, AppBackground)))
+        Modifier.fillMaxWidth().collapsingHeader(fold).background(Brush.verticalGradient(listOf(tint, AppBackground)))
             .statusBarsPadding().padding(horizontal = 16.dp),
     ) {
         Spacer(Modifier.height(56.dp))
-        Box(Modifier.align(Alignment.CenterHorizontally)) { cover() }
+        Box(Modifier.align(Alignment.CenterHorizontally).shrinking(fold)) { cover() }
         Text(title, color = AppText, fontSize = 24.sp, fontWeight = FontWeight.Bold, maxLines = 3, overflow = TextOverflow.Ellipsis,
-            lineHeight = 28.sp, modifier = Modifier.padding(top = 18.dp))
+            lineHeight = 28.sp, modifier = Modifier.padding(top = 18.dp).titleAnchor(fold))
         lines()
         Row(Modifier.fillMaxWidth().padding(vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
             actions()
             Spacer(Modifier.weight(1f))
-            ShuffleButton(onShuffle)
+            ContextShuffle(uri, onShuffle)
             Spacer(Modifier.width(20.dp))
-            PlayCircle(onClick = onPlay)
+            CollapsingPlay(fold, uri, onPlay)
         }
     }
 }
@@ -137,15 +138,16 @@ fun JellyfinAlbumScreen(nav: NavController, id: String) {
             val similar = async { runCatching { JellyfinApi.similarAlbums(id) }.getOrDefault(emptyList()) }
             // A downloaded album stays in step with the server's.
             if (com.music.spotui.jellyfin.JellyfinDownloads.isCollection("album:$id"))
-                com.music.spotui.jellyfin.JellyfinDownloads.download("album:$id", a.name, a.artist, albumTracks)
+                com.music.spotui.jellyfin.JellyfinDownloads.sync("album:$id", a.name, a.artist, albumTracks)
             AlbumPage(a, albumTracks, artist, more?.await().orEmpty(), similar.await())
         }
     }
     Box(Modifier.fillMaxSize().background(AppBackground)) {
         val p = page.value
+        if (p == null) BackButton(nav)
         when {
             p == null && page.failed -> Column(Modifier.statusBarsPadding().padding(top = 64.dp)) { Problem() }
-            p == null -> Column(Modifier.statusBarsPadding().padding(top = 64.dp)) { Loading() }
+            p == null -> SkeletonCollection(rowCover = null)
             else -> {
                 val a = p.album
                 val cover = albumCover(a, 600)
@@ -154,10 +156,14 @@ fun JellyfinAlbumScreen(nav: NavController, id: String) {
                 var albumMenu by remember { mutableStateOf(false) }
                 if (addingAll) AddToPlaylistSheet(p.tracks) { addingAll = false }
                 if (albumMenu) AlbumMenu(a, nav) { albumMenu = false }
-                LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = com.music.spotui.ui.components.bottomBarsSpace())) {
+                val fold = rememberCollapse()
+                val from = JellyfinPlayback.From.album(a)
+                val tint = coverTint(cover)
+                val play = { JellyfinPlayback.play(p.tracks, 0, from) }
+                CollapsingPage(fold, nav, a.name, tint, from.uri, play) { LazyColumn(Modifier.fillMaxSize(), fold.list, contentPadding = PaddingValues(bottom = com.music.spotui.ui.components.bottomBarsSpace())) {
                     item(key = "head") {
-                        CollectionHeader(
-                            cover = { Cover(cover, 240.dp) }, tint = coverTint(cover), title = a.name,
+                        CollectionHeader(fold, from.uri,
+                            cover = { Cover(cover, 240.dp) }, tint = tint, title = a.name,
                             lines = {
                                 if (a.artist.isNotBlank()) Row(
                                     verticalAlignment = Alignment.CenterVertically,
@@ -179,8 +185,8 @@ fun JellyfinAlbumScreen(nav: NavController, id: String) {
                                 DownloadButton("album:${a.id}", a.name, a.artist, p.tracks)
                                 ActionIcon(Icons.Filled.MoreVert, stringResource(R.string.jellyfin_more)) { albumMenu = true }
                             },
-                            onPlay = { JellyfinPlayback.play(p.tracks, 0, JellyfinPlayback.From.album(a)) },
-                            onShuffle = { if (p.tracks.isNotEmpty()) JellyfinPlayback.play(p.tracks, p.tracks.indices.random(), JellyfinPlayback.From.album(a), shuffle = true) },
+                            onPlay = play,
+                            onShuffle = { if (p.tracks.isNotEmpty()) JellyfinPlayback.play(p.tracks, p.tracks.indices.random(), from, shuffle = true) },
                         )
                     }
                     // Disc headers when the songs span several discs ("Disc 1", "Disc 2"), as the official page.
@@ -195,7 +201,7 @@ fun JellyfinAlbumScreen(nav: NavController, id: String) {
                             }
                         }
                         item(key = t.id + "#" + i) {
-                            TrackRow(t, nav, showCover = false) { JellyfinPlayback.play(p.tracks, i, JellyfinPlayback.From.album(a)) }
+                            TrackRow(t, nav, showCover = false) { JellyfinPlayback.play(p.tracks, i, from) }
                         }
                     }
                     if (p.tracks.isNotEmpty()) item(key = "foot") {
@@ -215,10 +221,9 @@ fun JellyfinAlbumScreen(nav: NavController, id: String) {
                         item(key = "similar-title") { SectionTitle(stringResource(R.string.jellyfin_you_might_like)) }
                         item(key = "similar") { AlbumShelf(p.similar, nav) }
                     }
-                }
+                } }
             }
         }
-        BackButton(nav)
     }
 }
 
@@ -227,12 +232,15 @@ fun JellyfinAlbumScreen(nav: NavController, id: String) {
 internal fun TrackListPage(nav: NavController, title: String, page: Loaded<List<JellyfinTrack>>, from: JellyfinPlayback.From, cover: @Composable () -> Unit, coverUrl: String = "",
     /** The collection's download key ("liked"): its download button. */
     downloadKey: String? = null) {
-    Box(Modifier.fillMaxSize().background(AppBackground)) {
-        val tracks = page.value
-        LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = com.music.spotui.ui.components.bottomBarsSpace())) {
+    val tracks = page.value
+    val fold = rememberCollapse()
+    val tint = if (coverUrl.isNotBlank()) coverTint(coverUrl) else Color(0xFF3B2A6B)
+    val play: () -> Unit = { tracks?.let { JellyfinPlayback.play(it, 0, from) } }
+    CollapsingPage(fold, nav, title, tint, from.uri, play) {
+        LazyColumn(Modifier.fillMaxSize(), fold.list, contentPadding = PaddingValues(bottom = com.music.spotui.ui.components.bottomBarsSpace())) {
             item(key = "head") {
-                CollectionHeader(
-                    cover = cover, tint = if (coverUrl.isNotBlank()) coverTint(coverUrl) else Color(0xFF3B2A6B), title = title,
+                CollectionHeader(fold, from.uri,
+                    cover = cover, tint = tint, title = title,
                     lines = {
                         tracks?.let {
                             Text(LocalContext.current.resources.getQuantityString(R.plurals.jellyfin_songs_plural, it.size, it.size),
@@ -240,20 +248,19 @@ internal fun TrackListPage(nav: NavController, title: String, page: Loaded<List<
                         }
                     },
                     actions = { if (downloadKey != null) DownloadButton(downloadKey, title, "", tracks) },
-                    onPlay = { tracks?.let { JellyfinPlayback.play(it, 0, from) } },
+                    onPlay = play,
                     onShuffle = { tracks?.takeIf { it.isNotEmpty() }?.let { JellyfinPlayback.play(it, it.indices.random(), from, shuffle = true) } },
                 )
             }
             when {
                 tracks == null && page.failed -> item { Problem() }
-                tracks == null -> item { Loading() }
+                tracks == null -> item { SkeletonRows() }
                 tracks.isEmpty() -> item { Problem(stringResource(R.string.jellyfin_nothing_here)) }
                 else -> items(tracks.size, key = { tracks[it].id + "#" + it }) { i ->
                     TrackRow(tracks[i], nav) { JellyfinPlayback.play(tracks, i, from) }
                 }
             }
         }
-        BackButton(nav)
     }
 }
 
@@ -272,19 +279,19 @@ fun JellyfinGenreScreen(nav: NavController, id: String, name: String) {
         scope.launch { runCatching { JellyfinApi.randomTracks(com.music.spotui.jellyfin.JellyfinPref.libraryId, genreId = ids) }
             .getOrNull()?.takeIf { it.isNotEmpty() }?.let { JellyfinPlayback.play(it, 0, JellyfinPlayback.From.genre(id, name)) } }
     }
-    AlbumGridPage(nav, name, tileColor(name), page, onPlay = shuffle)
+    AlbumGridPage(nav, name, tileColor(name), page, uri = JellyfinPlayback.From.genre(id, name).uri, onPlay = shuffle)
 }
 
 /** A page of albums two by two under a coloured header (a genre, a decade, a whole list). */
 @Composable
-internal fun AlbumGridPage(nav: NavController, title: String, color: Color, page: Loaded<List<JellyfinAlbum>>, onPlay: (() -> Unit)? = null) {
+internal fun AlbumGridPage(nav: NavController, title: String, color: Color, page: Loaded<List<JellyfinAlbum>>, uri: String = "", onPlay: (() -> Unit)? = null) {
     Box(Modifier.fillMaxSize().background(AppBackground)) {
         val albums = page.value
         LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = com.music.spotui.ui.components.bottomBarsSpace())) {
-            item(key = "head") { ColorHeader(title, color, onPlay) }
+            item(key = "head") { ColorHeader(title, color, uri, onPlay) }
             when {
                 albums == null && page.failed -> item { Problem() }
-                albums == null -> item { Loading() }
+                albums == null -> item { SkeletonGrid() }
                 albums.isEmpty() -> item { Problem(stringResource(R.string.jellyfin_nothing_here)) }
                 else -> items((albums.size + 1) / 2, key = { "row$it" }) { r ->
                     Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp)) {
@@ -308,14 +315,14 @@ internal fun AlbumGridPage(nav: NavController, title: String, color: Color, page
 
 /** A coloured header with a big title, and a play button when the page has one. */
 @Composable
-internal fun ColorHeader(title: String, color: Color, onPlay: (() -> Unit)? = null) {
+internal fun ColorHeader(title: String, color: Color, uri: String = "", onPlay: (() -> Unit)? = null) {
     Column(Modifier.fillMaxWidth().background(Brush.verticalGradient(listOf(color, AppBackground))).statusBarsPadding()
         .padding(horizontal = 16.dp)) {
         Spacer(Modifier.height(72.dp))
         Row(verticalAlignment = Alignment.Bottom, modifier = Modifier.padding(bottom = 16.dp)) {
             Text(title, color = Color.White, fontSize = 34.sp, fontWeight = FontWeight.ExtraBold, lineHeight = 38.sp,
                 letterSpacing = (-0.6).sp, maxLines = 3, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f))
-            if (onPlay != null) PlayCircle(onClick = onPlay)
+            if (onPlay != null) ContextPlay(uri, onPlay)
         }
     }
 }

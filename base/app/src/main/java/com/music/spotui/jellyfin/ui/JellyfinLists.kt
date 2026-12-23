@@ -70,7 +70,7 @@ fun JellyfinListScreen(nav: NavController, kind: String) {
                 // Offline: the downloaded Liked Songs; online, a download kept in step.
                 val liked = runCatching { JellyfinApi.favoriteTracks() }
                     .getOrElse { e -> if (dl.isCollection("liked")) return@load dl.tracksOf("liked") else throw e }
-                if (dl.isCollection("liked")) dl.download("liked", name, "", liked)
+                if (dl.isCollection("liked")) dl.sync("liked", name, "", liked)
                 liked
             }, com.music.spotui.jellyfin.JellyfinPlayback.From.liked(name), cover = { LikedArt(240.dp) }, downloadKey = "liked")
         }
@@ -94,7 +94,7 @@ fun JellyfinListScreen(nav: NavController, kind: String) {
             val artistId = kind.removePrefix("likedby:")
             val page = load(kind) { JellyfinApi.likedTracksBy(artistId) }
             val name = stringResource(R.string.jellyfin_liked_songs)
-            TrackListPage(nav, name, page, com.music.spotui.jellyfin.JellyfinPlayback.From.liked(name), cover = { LikedArt(240.dp) })
+            TrackListPage(nav, name, page, com.music.spotui.jellyfin.JellyfinPlayback.From.likedBy(artistId, name), cover = { LikedArt(240.dp) })
         }
         kind == "artists" -> ArtistListPage(nav)
         kind == "playlists" -> PlaylistListPage(nav)
@@ -152,7 +152,7 @@ private fun <T> SimpleListPage(nav: NavController, title: String, color: Color, 
             item { ColorHeader(title, color) }
             when {
                 items == null && failed -> item { Problem() }
-                items == null -> item { Loading() }
+                items == null -> item { SkeletonRows() }
                 items.isEmpty() -> item { Problem(stringResource(R.string.jellyfin_nothing_here)) }
                 else -> items(items.size) { row(items[it]) }
             }
@@ -187,7 +187,7 @@ private fun GenreListPage(nav: NavController) {
             val g = page.value
             when {
                 g == null && page.failed -> item { Problem() }
-                g == null -> item { Loading() }
+                g == null -> item { SkeletonGrid(tile = 110.dp) }
                 else -> item {
                     TileGrid(g.size, tall = true) { i, m ->
                         BrowseTile(g[i].name, tileColor(g[i].name), g[i].cover, m) { JellyfinRoutes.genre(nav, g[i].id, g[i].name) }

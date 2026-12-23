@@ -147,7 +147,7 @@ fun JellyfinHomeScreen(nav: NavController) {
             val f = feed.value
             when {
                 f == null && feed.failed -> item { Problem() }
-                f == null -> item { Loading() }
+                f == null -> item { SkeletonHome() }
                 else -> {
                     val showAlbums = chip == null || chip == HomeChip.ALBUMS
                     val showArtists = chip == null || chip == HomeChip.ARTISTS

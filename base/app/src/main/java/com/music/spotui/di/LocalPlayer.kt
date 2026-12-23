@@ -3,7 +3,9 @@ import app.myspoti.host.android.AppLog
 
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
 import androidx.media3.common.MediaItem
@@ -26,8 +28,8 @@ object LocalPlayer {
     val active = mutableStateOf(false)
     /** The play order, kept in step with the player's items (shuffle reorders it, see [setShuffle]). */
     private val tracks = mutableListOf<LocalTrack>()
-    /** The order before shuffle, to go back to. */
-    private var unshuffled: List<LocalTrack>? = null
+    /** The order before shuffle, to go back to (a state: the pages' shuffle buttons show [shuffled]). */
+    private var unshuffled by mutableStateOf<List<LocalTrack>?>(null)
     /**
      * The songs the user queued ("Play next", "Add to queue"), kept right after the current one
      * as Spotify's queue is (see [LocalQueueOrder]); a song leaves it when it starts.

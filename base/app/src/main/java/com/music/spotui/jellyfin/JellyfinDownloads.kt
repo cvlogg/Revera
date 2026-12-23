@@ -31,9 +31,9 @@ data class DownloadedCollection(val key: String, val name: String, val subtitle:
 /**
  * Downloads, as the official app's: an album, a playlist or Liked Songs kept on the phone to play
  * with no connection. The original files (gapless) and covers, in the app's private storage; an
- * index of the songs and collections beside them, readable offline. A collection stays in step:
- * songs added to it on the server are downloaded when it is opened or the app starts, songs taken
- * out are deleted (unless another downloaded collection holds them).
+ * index of the songs and collections beside them, readable offline. A collection stays in step
+ * ([sync]): songs added to it on the server are downloaded when it is opened or the app comes to
+ * the front ([syncAll]), songs taken out are deleted (unless another downloaded collection holds them).
  */
 object JellyfinDownloads {
     private const val DIR = "jellyfin_downloads"
@@ -52,7 +52,8 @@ object JellyfinDownloads {
 
     private val tracks = LinkedHashMap<String, JellyfinTrack>()
     private val collections = LinkedHashMap<String, DownloadedCollection>()
-    private var loaded = false
+    /** Whose index is in memory (a user has their own folder): another sign-in reads theirs. */
+    @Volatile private var loadedFor: String? = null
 
     private fun app() = com.music.spotui.di.Graph.app
     private fun dir(): File = File(app().filesDir, DIR + "/" + JellyfinPref.userId.ifBlank { "none" }).apply { mkdirs() }
@@ -63,9 +64,11 @@ object JellyfinDownloads {
     // ---- the index ----
 
     private fun ensureLoaded() {
-        if (loaded) return
+        if (loadedFor == JellyfinPref.userId) return
         synchronized(lock) {
-            if (loaded) return
+            val user = JellyfinPref.userId
+            if (loadedFor == user) return
+            tracks.clear(); collections.clear()
             runCatching {
                 val o = Json.parseToJsonElement(indexFile().readText()) as JsonObject
                 (o["tracks"] as? JsonArray)?.forEach { e ->
@@ -83,7 +86,7 @@ object JellyfinDownloads {
                         (c["ids"] as? JsonArray)?.mapNotNull { (it as? JsonPrimitive)?.contentOrNull }.orEmpty(), s("cover"))
                 }
             }
-            loaded = true
+            loadedFor = user
         }
     }
 
@@ -168,6 +171,51 @@ object JellyfinDownloads {
         start()
     }
 
+    /**
+     * Brings the download of [key] in step with [songs], what the server lists now; nothing when it is
+     * not downloaded (or no longer is). An empty answer is left aside: a library being scanned, or an
+     * album the server lost, must not delete what is kept here.
+     */
+    fun sync(key: String, name: String, subtitle: String, songs: List<JellyfinTrack>) {
+        ensureLoaded()
+        if (songs.isEmpty()) return
+        val now = synchronized(lock) { collections[key] } ?: return
+        if (now.name == name && now.subtitle == subtitle && now.trackIds == songs.map { it.id }.distinct()) return
+        download(key, name, subtitle, songs)
+    }
+
+    private var syncing: Job? = null
+    private var syncedAt = 0L
+
+    /** Every downloaded collection asked for again on the server: at most every quarter hour, as the app comes to the front. */
+    fun syncAll() {
+        if (!JellyfinPref.signedIn || syncing?.isActive == true) return
+        val clock = android.os.SystemClock.elapsedRealtime()
+        if (syncedAt != 0L && clock - syncedAt < 15 * 60_000L) return
+        syncing = scope.launch {
+            ensureLoaded()
+            val user = JellyfinPref.userId
+            var reached = true
+            for (c in synchronized(lock) { collections.values.toList() }) {
+                val id = c.key.substringAfter(':')
+                runCatching {
+                    val songs = when {
+                        c.key == "liked" -> JellyfinApi.favoriteTracks()
+                        c.key.startsWith("album:") -> JellyfinApi.albumTracks(id)
+                        else -> JellyfinApi.playlistTracks(id)
+                    }
+                    // A playlist renamed on the server.
+                    val name = if (c.key.startsWith("playlist:")) JellyfinApi.playlist(id)?.name?.ifBlank { null } ?: c.name else c.name
+                    // Signed out meanwhile: this answer is another user's.
+                    if (JellyfinPref.userId == user) sync(c.key, name, c.subtitle, songs)
+                }.onFailure { if (it is java.io.IOException) reached = false }
+            }
+            // No connection: tried again the next time the app opens.
+            if (reached) syncedAt = clock
+            start()
+        }
+    }
+
     /** Removes the download of [key]; its songs no other downloaded collection holds are deleted. */
     fun remove(key: String) {
         ensureLoaded()
@@ -196,9 +244,13 @@ object JellyfinDownloads {
     private fun start() {
         if (worker?.isActive == true) return
         worker = scope.launch {
+            // A song that fails is passed over for the others and tried again in the next round, three
+            // rounds in all (then at the next start): one song the server lost must not hold up the rest.
+            val failed = HashSet<String>()
+            var rounds = 0
             while (isActive) {
                 val missing = synchronized(lock) {
-                    collections.values.flatMap { c -> c.trackIds.map { it to c.key } }.filter { (id, _) -> !audioFile(id).isFile }
+                    collections.values.flatMap { it.trackIds }.distinct().filter { !audioFile(it).isFile }
                 }
                 // Each collection's count, for its button.
                 synchronized(lock) {
@@ -209,13 +261,20 @@ object JellyfinDownloads {
                 }
                 if (missing.isEmpty()) break
                 if (!allowedNow()) { delay(30_000); continue }
-                val (id, _) = missing.first()
-                val t = synchronized(lock) { tracks[id] } ?: continue
+                val id = missing.firstOrNull { it !in failed }
+                if (id == null) {
+                    if (++rounds >= 3) break
+                    failed.clear(); delay(30_000); continue
+                }
+                val t = synchronized(lock) { tracks[id] }
+                if (t == null) { failed += id; continue }
                 val ok = runCatching { fetch(t) }.getOrDefault(false)
+                // Its download was removed while it came.
+                if (ok) synchronized(lock) { if (collections.values.none { id in it.trackIds }) audioFile(id).delete() }
+                else { failed += id; delay(1_000) }
                 version++
-                if (!ok) delay(15_000)
             }
-            synchronized(lock) { progress.clear() }
+            // What could not be had keeps its ring: the button does not say all is downloaded.
             version++
         }
     }

@@ -140,6 +140,8 @@ object JellyfinPlayback {
             fun playlist(id: String, name: String) = From("jellyfin:playlist:$id", name)
             fun search(query: String) = From("jellyfin:search:${android.net.Uri.encode(query)}", query)
             fun liked(name: String) = From("jellyfin:collection:liked", name)
+            /** The liked songs of one artist: a list of its own (its play button is not Liked Songs'). */
+            fun likedBy(artistId: String, name: String) = From("jellyfin:collection:likedby:$artistId", name)
             fun genre(id: String, name: String) = From("jellyfin:genre:$id", name)
             fun list(kind: String, name: String) = From("jellyfin:list:$kind", name)
         }
@@ -148,6 +150,8 @@ object JellyfinPlayback {
     fun play(list: List<JellyfinTrack>, index: Int, from: From, shuffle: Boolean = false) {
         if (list.isEmpty()) return
         LocalPlayer.play(list.map(::localTrack), index.coerceIn(0, list.lastIndex), shuffle = shuffle, context = from.name, contextUri = from.uri)
+        // The player's own shuffle button says the same as the page's.
+        com.music.spotui.di.Graph.currentSongState.shuffle.value = shuffle
         Reporter.start()
     }
 

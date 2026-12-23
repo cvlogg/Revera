@@ -37,6 +37,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
@@ -90,10 +91,10 @@ fun JellyfinArtistScreen(nav: NavController, id: String) {
         val p = page.value
         when {
             p == null && page.failed -> Column(Modifier.statusBarsPadding().padding(top = 64.dp)) { Problem() }
-            p == null -> Column(Modifier.statusBarsPadding().padding(top = 64.dp)) { Loading() }
+            p == null -> SkeletonArtist()
             else -> ArtistContent(p, nav)
         }
-        BackButton(nav)
+        if (p == null) BackButton(nav)
     }
 }
 
@@ -127,29 +128,31 @@ private fun ArtistContent(p: ArtistPage, nav: NavController) {
         songs?.let { context.resources.getQuantityString(R.plurals.jellyfin_songs_plural, it, it) },
     ).joinToString(" • ")
 
-    LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = com.music.spotui.ui.components.bottomBarsSpace())) {
-        item(key = "hero") {
-            Box(Modifier.fillMaxWidth().height(340.dp)) {
-                FillImage(images, Modifier.fillMaxSize())
+    val fold = rememberCollapse()
+    val play: () -> Unit = { scope.launch { runCatching { JellyfinPlayback.play(everything(), 0, from) } } }
+    CollapsingPage(fold, nav, a.name, tint, from.uri, play, trailing = {
+        ArtistMenu(Modifier.align(Alignment.TopEnd), onPicture = { changing = true }, onRadio = {
+            scope.launch {
+                runCatching { JellyfinApi.instantMix(a.id, 100) }.getOrNull()?.takeIf { it.isNotEmpty() }?.let { mix ->
+                    JellyfinPlayback.play(mix, 0, JellyfinPlayback.From.list("artistradio-" + a.id, context.getString(R.string.jellyfin_radio_of, a.name)))
+                }
+            }
+        }) {
+            scope.launch { runCatching { everything().forEach { JellyfinPlayback.enqueue(it, next = false) } } }
+        }
+    }) { LazyColumn(Modifier.fillMaxSize(), fold.list, contentPadding = PaddingValues(bottom = com.music.spotui.ui.components.bottomBarsSpace())) {
+        // One item: the page's bar measures the scroll of its header by it (see CollapsingPage).
+        item(key = "head") { Column(Modifier.collapsingHeader(fold)) {
+            Box(Modifier.fillMaxWidth().height(340.dp).clipToBounds()) {
+                FillImage(images, Modifier.fillMaxSize().parallax(fold))
                 Box(Modifier.fillMaxSize().background(Brush.verticalGradient(0f to Color.Black.copy(alpha = 0.25f), 0.45f to Color.Transparent,
                     1f to Color.Black.copy(alpha = 0.55f))))
                 // The size and weight of the official artist page (measured: 82% of the 48 sp this was);
                 // Bold, so a font's own Bold file is used when one was picked (Settings, Custom font).
                 Text(a.name, color = Color.White, fontSize = if (a.name.length > 22) 32.sp else 39.5.sp, fontWeight = FontWeight.Bold,
                     lineHeight = if (a.name.length > 22) 36.sp else 44.sp, letterSpacing = (-0.8).sp, maxLines = 2, overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.align(Alignment.BottomStart).padding(start = 16.dp, end = 16.dp, bottom = 18.dp))
-                ArtistMenu(Modifier.align(Alignment.TopEnd), onPicture = { changing = true }, onRadio = {
-                    scope.launch {
-                        runCatching { JellyfinApi.instantMix(a.id, 100) }.getOrNull()?.takeIf { it.isNotEmpty() }?.let { mix ->
-                            JellyfinPlayback.play(mix, 0, JellyfinPlayback.From.list("artistradio-" + a.id, context.getString(R.string.jellyfin_radio_of, a.name)))
-                        }
-                    }
-                }) {
-                    scope.launch { runCatching { everything().forEach { JellyfinPlayback.enqueue(it, next = false) } } }
-                }
+                    modifier = Modifier.align(Alignment.BottomStart).padding(start = 16.dp, end = 16.dp, bottom = 18.dp).titleAnchor(fold))
             }
-        }
-        item(key = "bar") {
             Column(Modifier.fillMaxWidth().background(Brush.verticalGradient(listOf(tint.copy(alpha = 0.55f), AppBackground)))
                 .padding(horizontal = 16.dp).padding(top = 14.dp)) {
                 if (stats.isNotBlank()) Text(stats, color = AppMuted, fontSize = 15.sp)
@@ -170,12 +173,12 @@ private fun ArtistContent(p: ArtistPage, nav: NavController) {
                             .padding(horizontal = 18.dp, vertical = 7.dp),
                     )
                     Spacer(Modifier.weight(1f))
-                    ShuffleButton { scope.launch { runCatching { everything().let { if (it.isNotEmpty()) JellyfinPlayback.play(it, it.indices.random(), from, shuffle = true) } } } }
+                    ContextShuffle(from.uri) { scope.launch { runCatching { everything().let { if (it.isNotEmpty()) JellyfinPlayback.play(it, it.indices.random(), from, shuffle = true) } } } }
                     Spacer(Modifier.width(22.dp))
-                    PlayCircle(60.dp) { scope.launch { runCatching { JellyfinPlayback.play(everything(), 0, from) } } }
+                    CollapsingPlay(fold, from.uri, play)
                 }
             }
-        }
+        } }
         item(key = "tabs") {
             Row(Modifier.padding(horizontal = 16.dp, vertical = 8.dp)) {
                 for ((i, label) in listOf(R.string.jellyfin_music, R.string.jellyfin_about).withIndex()) {
@@ -260,14 +263,14 @@ private fun ArtistContent(p: ArtistPage, nav: NavController) {
                     modifier = Modifier.padding(top = 16.dp))
             }
         }
-    }
+    } }
 }
 
 /** The ⋮ over the picture's top right: add all their songs to the queue. */
 @Composable
 private fun ArtistMenu(modifier: Modifier, onPicture: () -> Unit, onRadio: () -> Unit, onQueue: () -> Unit) {
     var open by remember { mutableStateOf(false) }
-    Box(modifier.statusBarsPadding().padding(12.dp)) {
+    Box(modifier.statusBarsPadding().padding(top = 8.dp, end = 12.dp)) {
         Box(Modifier.size(40.dp).clip(CircleShape).background(Color.Black.copy(alpha = 0.35f)).pressable { open = true }, contentAlignment = Alignment.Center) {
             Icon(Icons.Filled.MoreVert, stringResource(R.string.jellyfin_more), tint = Color.White)
         }

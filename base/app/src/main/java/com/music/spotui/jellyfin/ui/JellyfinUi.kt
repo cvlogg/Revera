@@ -216,9 +216,9 @@ internal fun PlayCircle(size: Dp = 56.dp, playing: Boolean = false, onClick: () 
 
 /** The shuffle glyph beside a page's play button. */
 @Composable
-internal fun ShuffleButton(onClick: () -> Unit) {
+internal fun ShuffleButton(on: Boolean = false, onClick: () -> Unit) {
     Icon(androidx.compose.ui.res.painterResource(R.drawable.ic_player_shuffle), stringResource(R.string.play_mode_item_shuffle_title),
-        tint = AppMuted, modifier = Modifier.size(30.dp).pressable(onClick = onClick))
+        tint = if (on) AppAccent else AppMuted, modifier = Modifier.size(30.dp).pressable(onClick = onClick))
 }
 
 /** A song row: number or cover, title (green while it plays), its artist line, and its menu. */
@@ -237,7 +237,12 @@ internal fun TrackRow(
     val haptic = androidx.compose.ui.platform.LocalHapticFeedback.current
     if (menu) TrackMenu(t, nav, onAddToPlaylist = { adding = true }, onRemove = onRemove) { menu = false }
     if (adding) AddToPlaylistSheet(listOf(t)) { adding = false }
-    Row(
+    // Swiped to the right: added to the queue, as in the official app.
+    com.music.spotui.ui.components.SwipeToAdd(t.id, queueable = true, bothWays = false, onAdd = {
+        JellyfinPlayback.enqueue(t, next = false)
+        val app = com.music.spotui.di.Graph.app
+        android.widget.Toast.makeText(app, app.getString(R.string.jellyfin_added_to_queue, t.title), android.widget.Toast.LENGTH_SHORT).show()
+    }) { Row(
         verticalAlignment = Alignment.CenterVertically,
         modifier = Modifier.fillMaxWidth()
             // A tap plays; holding the row opens its menu, as in the official app.
@@ -262,7 +267,7 @@ internal fun TrackRow(
         Box(Modifier.size(44.dp).pressable(0.9f) { menu = true }, contentAlignment = Alignment.Center) {
             Icon(Icons.Filled.MoreVert, stringResource(R.string.jellyfin_more), tint = AppMuted)
         }
-    }
+    } }
 }
 
 /**

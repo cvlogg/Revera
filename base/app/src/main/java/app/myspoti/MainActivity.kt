@@ -395,6 +395,7 @@ class MainActivity : AppCompatActivity() {
         if (app.myspoti.engine.BuildConfig.DEBUG) app.myspoti.host.android.MainThreadWatch.start()
         super.onStart()
         com.music.spotui.di.AppForeground.onForeground()
+        com.music.spotui.jellyfin.JellyfinDownloads.syncAll()
         com.music.spotui.video.MusicVideoController.onForeground()
         com.music.spotui.ui.components.CanvasPlayer.onForeground()
         // The song shown may have been liked or unliked in another app meanwhile.

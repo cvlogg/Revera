@@ -228,7 +228,7 @@ fun JellyfinLibraryScreen(nav: NavController) {
             val s = shelf.value
             when {
                 s == null && shelf.failed -> item { Problem() }
-                s == null -> item { Loading() }
+                s == null -> item { if (grid) SkeletonGrid() else SkeletonRows(cover = 64.dp) }
                 else -> {
                     val inFolders = folders.flatMap { it.playlistIds }.toSet()
                     val all = buildList {
@@ -609,7 +609,7 @@ internal fun FolderPage(nav: NavController, id: String) {
             when {
                 folder == null -> item { Problem(stringResource(R.string.jellyfin_nothing_here)) }
                 shown == null && lists.failed -> item { Problem() }
-                shown == null -> item { Loading() }
+                shown == null -> item { SkeletonRows(cover = 64.dp) }
                 shown.isEmpty() -> item { Problem(stringResource(R.string.jellyfin_folder_empty)) }
                 else -> items(shown.size, key = { shown[it].id }) { i ->
                     val p = shown[i]

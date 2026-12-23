@@ -301,7 +301,7 @@ internal fun AddToPlaylistSheet(tracks: List<JellyfinTrack>, onDismiss: () -> Un
             val all = lists.value
             when {
                 all == null && lists.failed -> Problem()
-                all == null -> Loading()
+                all == null -> SkeletonRows()
                 else -> LazyColumn(Modifier.weight(1f)) {
                     val shown = all.filter { find.isBlank() || it.name.contains(find.trim(), ignoreCase = true) }
                     items(shown.size, key = { shown[it].id }) { i ->
@@ -365,7 +365,7 @@ fun JellyfinPlaylistScreen(nav: NavController, id: String, name: String) {
                 if (dl.isCollection("playlist:$id")) dl.tracksOf("playlist:$id") else throw e
             }
             val pl = p.await() ?: JellyfinPlaylist(id, dl.collections().firstOrNull { it.key == "playlist:$id" }?.name ?: name, "", tracks.size)
-            if (t.await().isSuccess && dl.isCollection("playlist:$id")) dl.download("playlist:$id", pl.name, "", tracks)
+            if (t.await().isSuccess && dl.isCollection("playlist:$id")) dl.sync("playlist:$id", pl.name, "", tracks)
             PlaylistPage(pl, tracks)
         }
     }
@@ -379,9 +379,10 @@ fun JellyfinPlaylistScreen(nav: NavController, id: String, name: String) {
 
     Box(Modifier.fillMaxSize().background(AppBackground)) {
         val p = page.value
+        if (p == null) BackButton(nav)
         when {
             p == null && page.failed -> Column(Modifier.statusBarsPadding().padding(top = 64.dp)) { Problem() }
-            p == null -> Column(Modifier.statusBarsPadding().padding(top = 64.dp)) { Loading() }
+            p == null -> SkeletonCollection(rowCover = 50.dp)
             else -> {
                 val pl = p.playlist
                 val from = JellyfinPlayback.From.playlist(id, pl.name)
@@ -396,14 +397,17 @@ fun JellyfinPlaylistScreen(nav: NavController, id: String, name: String) {
                     }
                 val coverForTint = ArtistPictures.of(id) ?: p.tracks.firstOrNull()?.let { trackCover(it, 300) } ?: JellyfinApi.imageUrl(id, pl.imageTag)
                 val description = PlaylistNotes.description(context, id)
-                LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = com.music.spotui.ui.components.bottomBarsSpace())) {
+                val fold = rememberCollapse()
+                val tint = coverTint(coverForTint)
+                val play: () -> Unit = { if (p.tracks.isNotEmpty()) JellyfinPlayback.play(shown.ifEmpty { p.tracks }, 0, from) }
+                CollapsingPage(fold, nav, pl.name, tint, from.uri, play) { LazyColumn(Modifier.fillMaxSize(), fold.list, contentPadding = PaddingValues(bottom = com.music.spotui.ui.components.bottomBarsSpace())) {
                     item(key = "head") {
-                        Column(Modifier.fillMaxWidth().background(Brush.verticalGradient(listOf(coverTint(coverForTint), AppBackground)))
+                        Column(Modifier.fillMaxWidth().collapsingHeader(fold).background(Brush.verticalGradient(listOf(tint, AppBackground)))
                             .statusBarsPadding().padding(horizontal = 16.dp)) {
                             Spacer(Modifier.height(56.dp))
-                            Box(Modifier.align(Alignment.CenterHorizontally)) { PlaylistArt(id, pl.imageTag, p.tracks, 240.dp) }
+                            Box(Modifier.align(Alignment.CenterHorizontally).shrinking(fold)) { PlaylistArt(id, pl.imageTag, p.tracks, 240.dp) }
                             Text(pl.name, color = AppText, fontSize = 24.sp, fontWeight = FontWeight.Bold, lineHeight = 28.sp,
-                                maxLines = 3, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 18.dp))
+                                maxLines = 3, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 18.dp).titleAnchor(fold))
                             if (description.isNotBlank()) Text(description, color = AppMuted, fontSize = 13.sp, lineHeight = 17.sp,
                                 maxLines = 3, overflow = TextOverflow.Ellipsis, modifier = Modifier.padding(top = 6.dp))
                             Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(top = 10.dp)) {
@@ -419,9 +423,9 @@ fun JellyfinPlaylistScreen(nav: NavController, id: String, name: String) {
                                 DownloadButton("playlist:$id", pl.name, "", p.tracks)
                                 IconAction(Icons.Filled.MoreVert, stringResource(R.string.jellyfin_more)) { menu = true }
                                 Spacer(Modifier.weight(1f))
-                                ShuffleButton { if (p.tracks.isNotEmpty()) JellyfinPlayback.play(p.tracks, p.tracks.indices.random(), from, shuffle = true) }
+                                ContextShuffle(from.uri) { if (p.tracks.isNotEmpty()) JellyfinPlayback.play(p.tracks, p.tracks.indices.random(), from, shuffle = true) }
                                 Spacer(Modifier.width(20.dp))
-                                PlayCircle { if (p.tracks.isNotEmpty()) JellyfinPlayback.play(shown.ifEmpty { p.tracks }, 0, from) }
+                                CollapsingPlay(fold, from.uri, play)
                             }
                         }
                     }
@@ -454,7 +458,7 @@ fun JellyfinPlaylistScreen(nav: NavController, id: String, name: String) {
                         })) { JellyfinPlayback.play(shown, shown.indexOf(t), from) }
                     }
                     item(key = "recommended") { Recommended(id, pl.name, p.tracks) }
-                }
+                } }
                 if (menu) PlaylistMenu(pl, onDismiss = { menu = false },
                     onAdd = { JellyfinRoutes.addSongs(nav, id) },
                     onEdit = { JellyfinRoutes.editPlaylist(nav, id) },
@@ -470,7 +474,6 @@ fun JellyfinPlaylistScreen(nav: NavController, id: String, name: String) {
                 }
             }
         }
-        BackButton(nav)
     }
 }
 
@@ -633,7 +636,7 @@ fun JellyfinAddSongsScreen(nav: NavController, id: String) {
         val list = results.value
         when {
             list == null && results.failed -> Problem()
-            list == null -> Loading()
+            list == null -> SkeletonRows()
             list.isEmpty() -> Problem(stringResource(R.string.jellyfin_no_results_for, debounced))
             else -> LazyColumn(Modifier.weight(1f), contentPadding = PaddingValues(bottom = com.music.spotui.ui.components.bottomBarsSpace())) {
                 items(list.size, key = { list[it].id + "#" + it }) { i ->

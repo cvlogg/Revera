@@ -162,7 +162,7 @@ fun JellyfinSearchScreen(nav: NavController) {
                 val r = results.value
                 when {
                     r == null && results.failed -> item { Problem() }
-                    r == null -> item { Loading() }
+                    r == null -> item { SkeletonRows() }
                     r.artists.isEmpty() && r.albums.isEmpty() && r.tracks.isEmpty() && r.genres.isEmpty() -> item {
                         Problem(stringResource(R.string.jellyfin_no_results_for, debounced))
                     }
@@ -249,7 +249,7 @@ fun JellyfinSearchScreen(nav: NavController) {
                 val b = browse.value
                 when {
                     b == null && browse.failed -> item { Problem() }
-                    b == null -> item { Loading() }
+                    b == null -> item { SkeletonGrid(tile = 96.dp) }
                     else -> browseSections(b, nav)
                 }
             }

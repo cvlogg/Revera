@@ -55,6 +55,22 @@ fun SwipeToQueue(
     content: @Composable () -> Unit,
 ) {
     val context = LocalContext.current
+    SwipeToAdd(song.id, SongQueue.canQueue(song), { SongQueue.add(context, song) }, modifier, strip, iconTint, background, content = content)
+}
+
+/** The gesture itself, for any row: [onAdd] once on release past the threshold. [bothWays] false: to the right only. */
+@Composable
+fun SwipeToAdd(
+    key: Any,
+    queueable: Boolean,
+    onAdd: () -> Unit,
+    modifier: Modifier = Modifier,
+    strip: Color = com.music.spotui.ui.theme.AppAccent,
+    iconTint: Color = Color.Black,
+    background: Color = com.music.spotui.ui.theme.AppBackground,
+    bothWays: Boolean = true,
+    content: @Composable () -> Unit,
+) {
     val haptic = LocalHapticFeedback.current
     val scope = rememberCoroutineScope()
     val threshold = with(LocalDensity.current) { 96.dp.toPx() }
@@ -62,8 +78,7 @@ fun SwipeToQueue(
     val offset = remember { Animatable(0f) }
     var armed by remember { mutableStateOf(false) }
     // Read at the release, not when the gesture started: a row reused for another song.
-    val current by rememberUpdatedState(song)
-    val queueable = SongQueue.canQueue(song)
+    val current by rememberUpdatedState(onAdd)
     // The offset moves every drag and spring frame: read it through derived state so only the
     // strip's two visual thresholds, not the whole row, recompose.
     val revealed by remember(offset) { derivedStateOf { offset.value != 0f } }
@@ -90,10 +105,10 @@ fun SwipeToQueue(
                 .offset { IntOffset(offset.value.roundToInt(), 0) }
                 .background(background)
                 // A row that cannot be queued (a local file of the computer, say) does not slide.
-                .then(if (!queueable) Modifier else Modifier.pointerInput(song.id) {
+                .then(if (!queueable) Modifier else Modifier.pointerInput(key, bothWays) {
                     detectHorizontalDragGestures(
                         onDragEnd = {
-                            if (armed) SongQueue.add(context, current)
+                            if (armed) current()
                             armed = false
                             scope.launch { offset.animateTo(0f, spring()) }
                         },
@@ -103,7 +118,7 @@ fun SwipeToQueue(
                         },
                     ) { change, dx ->
                         change.consume()
-                        val next = (offset.value + dx).coerceIn(-maxDrag, maxDrag)
+                        val next = (offset.value + dx).coerceIn(if (bothWays) -maxDrag else 0f, maxDrag)
                         scope.launch { offset.snapTo(next) }
                         val nowArmed = abs(next) >= threshold
                         if (nowArmed && !armed) haptic.performHapticFeedback(HapticFeedbackType.GestureThresholdActivate)

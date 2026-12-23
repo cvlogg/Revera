@@ -156,7 +156,7 @@ object JellyfinAuto {
             }
             "jfradio" -> scope.launch {
                 val mix = runCatching { JellyfinApi.instantMix(parts[1], 50) }.getOrDefault(emptyList())
-                if (mix.isNotEmpty()) main { JellyfinPlayback.play(mix, 0, JellyfinPlayback.From("jellyfin:artistradio:${parts[1]}", parts[2])) }
+                if (mix.isNotEmpty()) main { JellyfinPlayback.play(mix, 0, JellyfinPlayback.From.list("artistradio-${parts[1]}", parts[2])) }
             }
             else -> return false
         }
