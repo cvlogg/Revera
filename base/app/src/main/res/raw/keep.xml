@@ -1,0 +1,3 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Drawables read by name only (Android Auto's icons, AutoBrowser and JellyfinAuto): the optimised build drops them otherwise. -->
+<resources xmlns:tools="http://schemas.android.com/tools" tools:keep="@drawable/aa_ic_*" />
